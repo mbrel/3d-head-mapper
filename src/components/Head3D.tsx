@@ -85,11 +85,11 @@ function buildHead(faceRaw: THREE.BufferGeometry): BuiltHead {
   /* ---------- 2. cranium: ellipsoidal cap behind the face ---------- */
   // Head radii — width, height, depth (front-to-back). Depth is large so the
   // occiput is well behind the face plane, matching a real skull profile.
-  const rx = xMax * 1.05;
-  const ryTop = yTop * 1.02;
-  const ryBot = -yJaw * 0.9; // stops around jaw line
-  const rzFront = zFront * 1.0;
-  const rzBack = -zBack + xMax * 0.9; // extend far behind the face
+  const rx = xMax * 1.02;
+  const ryTop = yTop * 1.05;
+  const ryBot = Math.abs(yJaw) * 0.75; // stops around jaw line
+  const rzFront = zFront * 0.95;
+  const rzBack = Math.abs(zBack) + xMax * 1.1; // occiput reaches far behind
 
   const cranium = new THREE.SphereGeometry(1, 40, 28);
   // Convert to non-uniform ellipsoid with different +Z / -Z radii by editing positions.
@@ -109,19 +109,19 @@ function buildHead(faceRaw: THREE.BufferGeometry): BuiltHead {
 
   /* ---------- 3. ears: small flattened ellipsoids on the sides ---------- */
   const buildEar = (side: 1 | -1) => {
-    const ear = new THREE.SphereGeometry(1, 20, 14);
-    const yEar = (yBrow + yJaw) / 2;
-    const zEar = (zBack + zFront) * 0.1;
+    const ear = new THREE.SphereGeometry(1, 16, 12);
+    const yEar = (yBrow + yJaw) / 2 + (yTop - yBot) * 0.04;
+    const zEar = -xMax * 0.15; // ears sit slightly behind the face plane
     const earPos = ear.attributes.position;
     for (let i = 0; i < earPos.count; i++) {
       const x = earPos.getX(i);
       const y = earPos.getY(i);
       const z = earPos.getZ(i);
-      // flatten along X (against skull), stretch a bit in Y & Z
-      earPos.setXYZ(i, x * 0.06, y * 0.14, z * 0.11);
+      // flat against skull, small oval, tucked back
+      earPos.setXYZ(i, x * 0.035, y * 0.11, z * 0.075);
     }
     earPos.needsUpdate = true;
-    ear.translate(side * xMax * 0.98, yEar, zEar);
+    ear.translate(side * xMax * 0.92, yEar, zEar);
     ear.computeVertexNormals();
     return ear;
   };
@@ -129,11 +129,11 @@ function buildHead(faceRaw: THREE.BufferGeometry): BuiltHead {
   const earR = buildEar(-1);
 
   /* ---------- 4. neck: tapered cylinder below the jaw ---------- */
-  const neckR = xMax * 0.55;
-  const neckH = (yTop - yBot) * 0.55;
-  const neckTopY = yChin - 0.02;
-  const neck = new THREE.CylinderGeometry(neckR * 0.95, neckR * 1.15, neckH, 32, 3, false);
-  neck.translate(0, neckTopY - neckH / 2, -zFront * 0.15);
+  const neckR = xMax * 0.5;
+  const neckH = (yTop - yBot) * 0.35;
+  const neckTopY = yChin + 0.02;
+  const neck = new THREE.CylinderGeometry(neckR * 0.9, neckR * 1.05, neckH, 28, 2, true);
+  neck.translate(0, neckTopY - neckH / 2, -xMax * 0.1);
 
   /* ---------- 5. merge everything into one geometry ---------- */
   // BufferGeometryUtils.mergeGeometries handles attribute alignment.
@@ -394,14 +394,14 @@ function HeadMesh({ selected, onToggle }: HeadContentProps) {
 
   return (
     <group rotation={[0, 0, 0]}>
-      {/* Base skin — soft, near-background, no shading */}
+      {/* Silhouette fill — near-background, mostly to occlude far-side lines */}
       <mesh geometry={built.full}>
-        <meshBasicMaterial color={tokens.base} transparent opacity={0.55} />
+        <meshBasicMaterial color={tokens.base} transparent opacity={0.18} depthWrite />
       </mesh>
-      {/* Contour lines that follow real anatomy */}
+      {/* Anatomical contour lines */}
       {edges && (
-        <lineSegments geometry={edges}>
-          <lineBasicMaterial color={tokens.lineStrong} transparent opacity={0.55} />
+        <lineSegments geometry={edges} renderOrder={2}>
+          <lineBasicMaterial color={tokens.lineStrong} transparent opacity={0.7} />
         </lineSegments>
       )}
       {/* Selectable regions on the actual head surface */}
