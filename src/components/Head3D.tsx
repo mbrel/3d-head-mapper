@@ -292,6 +292,12 @@ function paintRegions(
     g.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
     out[id] = g;
   }
+  if (typeof console !== "undefined") {
+    console.log(
+      "[Head3D] region tri counts",
+      Object.fromEntries(HEAD_REGION_IDS.map((id) => [id, buckets[id].length])),
+    );
+  }
   return out;
 }
 
