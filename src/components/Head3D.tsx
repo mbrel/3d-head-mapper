@@ -225,12 +225,11 @@ function paintRegions(
     const cx = (pos[i0] + pos[i0 + 3] + pos[i0 + 6]) / 3;
     const cy = (pos[i0 + 1] + pos[i0 + 4] + pos[i0 + 7]) / 3;
     const cz = (pos[i0 + 2] + pos[i0 + 5] + pos[i0 + 8]) / 3;
-    const side: HeadRegionId extends never ? never : "left" | "right" =
-      cx >= 0 ? "left" : "right";
+    const isLeft = cx >= 0;
 
     // 1. Neck — anything below the chin.
     if (cy < yChin) {
-      (side === "left" ? buckets.left_neck : buckets.right_neck).push(t);
+      (isLeft ? buckets.left_neck : buckets.right_neck).push(t);
       continue;
     }
 
@@ -254,12 +253,12 @@ function paintRegions(
 
     // 5. Temples — sides of the head between brow and jaw.
     if (cy >= yJaw && Math.abs(cx) >= xEarSide * 0.75) {
-      (side === "left" ? buckets.left_temple : buckets.right_temple).push(t);
+      (isLeft ? buckets.left_temple : buckets.right_temple).push(t);
       continue;
     }
 
     // 6. Everything else on the front-lower face = jaw / cheek.
-    (side === "left" ? buckets.left_jaw : buckets.right_jaw).push(t);
+    (isLeft ? buckets.left_jaw : buckets.right_jaw).push(t);
   }
 
   const out: Record<HeadRegionId, THREE.BufferGeometry | null> = {
