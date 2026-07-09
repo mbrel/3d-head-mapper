@@ -286,7 +286,7 @@ function paintRegions(
   if (typeof console !== "undefined") {
     console.log(
       "[Head3D] region tri counts",
-      Object.fromEntries(HEAD_REGION_IDS.map((id) => [id, buckets[id].length])),
+      JSON.stringify(Object.fromEntries(HEAD_REGION_IDS.map((id) => [id, buckets[id].length]))),
     );
   }
   return out;
