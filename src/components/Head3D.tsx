@@ -398,12 +398,12 @@ function HeadMesh({ selected, onToggle }: HeadContentProps) {
   return (
     <group rotation={[0, 0, 0]}>
       {/* Silhouette fill — near-background, mostly to occlude far-side lines */}
-      <mesh geometry={built.full}>
+      <mesh geometry={built.full} raycast={() => null}>
         <meshBasicMaterial color={tokens.base} transparent opacity={0.12} depthWrite />
       </mesh>
       {/* Anatomical contour lines */}
       {edges && (
-        <lineSegments geometry={edges} renderOrder={2}>
+        <lineSegments geometry={edges} renderOrder={2} raycast={() => null}>
           <lineBasicMaterial color={tokens.lineStrong} transparent opacity={0.85} />
         </lineSegments>
       )}
