@@ -196,6 +196,14 @@ function paintRegions(
   const pos = geom.attributes.position.array as Float32Array;
   const nrm = geom.attributes.normal.array as Float32Array;
   const triCount = pos.length / 9;
+  let yMin = Infinity, yMax = -Infinity, zMin = Infinity, zMax = -Infinity;
+  for (let i = 0; i < pos.length; i += 3) {
+    if (pos[i + 1] < yMin) yMin = pos[i + 1];
+    if (pos[i + 1] > yMax) yMax = pos[i + 1];
+    if (pos[i + 2] < zMin) zMin = pos[i + 2];
+    if (pos[i + 2] > zMax) zMax = pos[i + 2];
+  }
+  console.log("[Head3D] merged bounds", { yMin, yMax, zMin, zMax, yChin: b.yChin, yTop: b.yTop, xMax: b.xMax });
 
   const buckets: Record<HeadRegionId, number[]> = {
     forehead: [], left_temple: [], right_temple: [], left_jaw: [], right_jaw: [],
