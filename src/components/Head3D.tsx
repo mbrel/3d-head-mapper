@@ -219,6 +219,7 @@ function paintRegions(
   const yBrow = yTop - H * 0.42;        // brow ridge
   const yJaw = yChin + H * 0.15;        // top of jaw / cheek line
   const xEarSide = b.xMax * 0.65;       // beyond this on X is side-of-head
+  console.log("[Head3D] thresholds", { yTop, yBot: b.yBot, yChin, yCrown, yBrow, yJaw, xMax: b.xMax });
 
   for (let t = 0; t < triCount; t++) {
     const i0 = t * 9;
