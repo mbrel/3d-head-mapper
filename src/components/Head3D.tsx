@@ -210,73 +210,56 @@ function paintRegions(
     left_neck: [], right_neck: [], crown: [], back_head: [],
   };
 
+  // Rebuild anatomy thresholds against the actual merged bounds so every
+  // triangle lands in exactly one region and nothing is left unassigned.
   const yTop = b.yTop;
-  const yCrown = yTop * 0.78;
-  const yForeheadTop = yTop * 0.78;
-  const yForeheadBot = yTop * 0.45;
-  const yTempleTop = yTop * 0.58;
-  const yTempleBot = yTop * 0.08;
-  const yJaw = b.yJaw;
   const yChin = b.yChin;
-  const zMid = 0;
+  const H = yTop - b.yBot;
+  const yCrown = yTop - H * 0.28;       // top ~28% of skull
+  const yBrow = yTop - H * 0.42;        // brow ridge
+  const yJaw = yChin + H * 0.15;        // top of jaw / cheek line
+  const xEarSide = b.xMax * 0.65;       // beyond this on X is side-of-head
 
   for (let t = 0; t < triCount; t++) {
     const i0 = t * 9;
     const cx = (pos[i0] + pos[i0 + 3] + pos[i0 + 6]) / 3;
     const cy = (pos[i0 + 1] + pos[i0 + 4] + pos[i0 + 7]) / 3;
     const cz = (pos[i0 + 2] + pos[i0 + 5] + pos[i0 + 8]) / 3;
-    const nx = (nrm[i0] + nrm[i0 + 3] + nrm[i0 + 6]) / 3;
-    const nz = (nrm[i0 + 2] + nrm[i0 + 5] + nrm[i0 + 8]) / 3;
+    const side: HeadRegionId extends never ? never : "left" | "right" =
+      cx >= 0 ? "left" : "right";
 
-    // Neck: everything below chin
+    // 1. Neck — anything below the chin.
     if (cy < yChin) {
-      if (cx >= 0) buckets.left_neck.push(t);
-      else buckets.right_neck.push(t);
+      (side === "left" ? buckets.left_neck : buckets.right_neck).push(t);
       continue;
     }
 
-    // Crown: top cap of skull (above forehead, either side of centre line)
-    if (cy > yCrown) {
+    // 2. Crown — top cap of the skull.
+    if (cy >= yCrown) {
       buckets.crown.push(t);
       continue;
     }
 
-    // Back of head: rear-facing surfaces (normal points backward, behind centre)
-    if (cz < zMid && nz < -0.2) {
+    // 3. Back of head — occiput, behind the ear line.
+    if (cz < -b.xMax * 0.15) {
       buckets.back_head.push(t);
       continue;
     }
 
-    // Forehead: front-facing, between brow and hairline, centred
-    if (
-      cy >= yForeheadBot &&
-      cy <= yForeheadTop &&
-      cz > zMid &&
-      nz > 0.3 &&
-      Math.abs(cx) < b.xMax * 0.55
-    ) {
+    // 4. Forehead — front face, above brow ridge, roughly centred.
+    if (cy >= yBrow && cz > 0 && Math.abs(cx) < b.xMax * 0.7) {
       buckets.forehead.push(t);
       continue;
     }
 
-    // Temples: side of head, roughly at eye-line height, normal pointing sideways
-    if (
-      cy >= yTempleBot &&
-      cy <= yTempleTop &&
-      Math.abs(nx) > 0.4 &&
-      Math.abs(cx) > b.xMax * 0.4
-    ) {
-      if (cx > 0) buckets.left_temple.push(t);
-      else buckets.right_temple.push(t);
+    // 5. Temples — sides of the head between brow and jaw.
+    if (cy >= yJaw && Math.abs(cx) >= xEarSide * 0.75) {
+      (side === "left" ? buckets.left_temple : buckets.right_temple).push(t);
       continue;
     }
 
-    // Jaw: lower face, front-ish, below temple level
-    if (cy < yJaw && cy >= yChin && (cz > zMid * 0.5 || nz > 0)) {
-      if (cx >= 0) buckets.left_jaw.push(t);
-      else buckets.right_jaw.push(t);
-      continue;
-    }
+    // 6. Everything else on the front-lower face = jaw / cheek.
+    (side === "left" ? buckets.left_jaw : buckets.right_jaw).push(t);
   }
 
   const out: Record<HeadRegionId, THREE.BufferGeometry | null> = {
