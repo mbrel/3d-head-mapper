@@ -85,13 +85,16 @@ function buildHead(faceRaw: THREE.BufferGeometry): BuiltHead {
   /* ---------- 2. cranium: ellipsoidal cap behind the face ---------- */
   // Head radii — width, height, depth (front-to-back). Depth is large so the
   // occiput is well behind the face plane, matching a real skull profile.
+  // Cranium sits BEHIND the face plane so the face mesh remains visible from the front.
   const rx = xMax * 1.02;
   const ryTop = yTop * 1.05;
-  const ryBot = Math.abs(yJaw) * 0.75; // stops around jaw line
-  const rzFront = zFront * 0.95;
-  const rzBack = Math.abs(zBack) + xMax * 1.1; // occiput reaches far behind
+  const ryBot = Math.abs(yJaw) * 0.7;
+  const rzFront = xMax * 0.08;                    // barely pokes in front of ear line
+  const rzBack = Math.abs(zBack) + xMax * 1.15;   // deep occiput
 
   const cranium = new THREE.SphereGeometry(1, 40, 28);
+  // shift the sphere origin backward, then non-uniformly scale
+  const cranShift = -xMax * 0.35;
   // Convert to non-uniform ellipsoid with different +Z / -Z radii by editing positions.
   {
     const pos = cranium.attributes.position;
@@ -101,7 +104,7 @@ function buildHead(faceRaw: THREE.BufferGeometry): BuiltHead {
       const z = pos.getZ(i);
       const ry = y >= 0 ? ryTop : ryBot;
       const rz = z >= 0 ? rzFront : rzBack;
-      pos.setXYZ(i, x * rx, y * ry, z * rz);
+      pos.setXYZ(i, x * rx, y * ry, z * rz + cranShift);
     }
     pos.needsUpdate = true;
   }
@@ -396,12 +399,12 @@ function HeadMesh({ selected, onToggle }: HeadContentProps) {
     <group rotation={[0, 0, 0]}>
       {/* Silhouette fill — near-background, mostly to occlude far-side lines */}
       <mesh geometry={built.full}>
-        <meshBasicMaterial color={tokens.base} transparent opacity={0.18} depthWrite />
+        <meshBasicMaterial color={tokens.base} transparent opacity={0.12} depthWrite />
       </mesh>
       {/* Anatomical contour lines */}
       {edges && (
         <lineSegments geometry={edges} renderOrder={2}>
-          <lineBasicMaterial color={tokens.lineStrong} transparent opacity={0.7} />
+          <lineBasicMaterial color={tokens.lineStrong} transparent opacity={0.85} />
         </lineSegments>
       )}
       {/* Selectable regions on the actual head surface */}
