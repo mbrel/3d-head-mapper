@@ -1,40 +1,20 @@
-import { useMemo, useRef, useState, useCallback } from "react";
-import { Canvas, useFrame, type ThreeEvent } from "@react-three/fiber";
+import { useMemo, useRef, useState, useCallback, useEffect, Suspense } from "react";
+import { Canvas, useFrame, useLoader, type ThreeEvent } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
-import {
-  HEAD_REGION_IDS,
-  HEAD_SCALE,
-  HEAD_RADIUS,
-  NECK_RADIUS,
-  NECK_HEIGHT,
-  NECK_CENTER_Y,
-  REGION_PATCHES,
-  type HeadRegionId,
-} from "@/lib/headRegions";
+import { OBJLoader } from "three/examples/jsm/loaders/OBJLoader.js";
+import { mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import headFaceAsset from "@/assets/head-face.obj.asset.json";
+import { HEAD_REGION_IDS, type HeadRegionId } from "@/lib/headRegions";
 
-type CssColor = string;
+/* ---------- colour tokens ---------- */
 
-function cssVar(name: string, fallback: string): CssColor {
+function cssVar(name: string, fallback: string): string {
   if (typeof window === "undefined") return fallback;
   const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   return v || fallback;
 }
 
-function useTokens() {
-  return useMemo(
-    () => ({
-      line: cssVar("--head-line", "oklch(0.72 0.03 255)"),
-      lineStrong: cssVar("--head-line-strong", "oklch(0.55 0.04 255)"),
-      selected: cssVar("--head-selected", "oklch(0.66 0.19 258)"),
-      glow: cssVar("--head-selected-glow", "oklch(0.78 0.16 258)"),
-      bg: cssVar("--background", "oklch(0.985 0.006 250)"),
-    }),
-    [],
-  );
-}
-
-/** Convert oklch/oklab/hex/rgb CSS color to THREE.Color via the DOM. */
 function toThreeColor(css: string): THREE.Color {
   if (typeof document === "undefined") return new THREE.Color("#7aa2ff");
   const el = document.createElement("div");
@@ -48,179 +28,302 @@ function toThreeColor(css: string): THREE.Color {
   return new THREE.Color(r, g, b);
 }
 
-/* ─────────────────────────  wireframe scaffolding  ───────────────────── */
-
-function HeadWire({ color }: { color: string }) {
-  const c = useMemo(() => toThreeColor(color), [color]);
-  // Latitude + longitude rings that form the "sculptural line drawing" head.
-  const rings = useMemo(() => {
-    const lines: THREE.BufferGeometry[] = [];
-    const [sx, sy, sz] = HEAD_SCALE;
-    // Longitudes
-    const LONG_COUNT = 14;
-    for (let i = 0; i < LONG_COUNT; i++) {
-      const phi = (i / LONG_COUNT) * Math.PI * 2;
-      const pts: THREE.Vector3[] = [];
-      const SEG = 64;
-      for (let j = 0; j <= SEG; j++) {
-        const theta = (j / SEG) * Math.PI;
-        const x = Math.sin(theta) * Math.sin(phi) * sx * HEAD_RADIUS;
-        const y = Math.cos(theta) * sy * HEAD_RADIUS;
-        const z = Math.sin(theta) * Math.cos(phi) * sz * HEAD_RADIUS;
-        pts.push(new THREE.Vector3(x, y, z));
-      }
-      lines.push(new THREE.BufferGeometry().setFromPoints(pts));
-    }
-    // Latitudes
-    const LAT_COUNT = 9;
-    for (let i = 1; i < LAT_COUNT; i++) {
-      const theta = (i / LAT_COUNT) * Math.PI;
-      const pts: THREE.Vector3[] = [];
-      const SEG = 96;
-      for (let j = 0; j <= SEG; j++) {
-        const phi = (j / SEG) * Math.PI * 2;
-        const x = Math.sin(theta) * Math.sin(phi) * sx * HEAD_RADIUS;
-        const y = Math.cos(theta) * sy * HEAD_RADIUS;
-        const z = Math.sin(theta) * Math.cos(phi) * sz * HEAD_RADIUS;
-        pts.push(new THREE.Vector3(x, y, z));
-      }
-      lines.push(new THREE.BufferGeometry().setFromPoints(pts));
-    }
-    return lines;
-  }, []);
-
-  return (
-    <group>
-      {rings.map((g, i) => (
-        <line key={i}>
-          <primitive object={g} attach="geometry" />
-          <lineBasicMaterial color={c} transparent opacity={0.35} />
-        </line>
-      ))}
-    </group>
+function useTokens() {
+  return useMemo(
+    () => ({
+      line: toThreeColor(cssVar("--head-line", "oklch(0.72 0.03 255)")),
+      lineStrong: toThreeColor(cssVar("--head-line-strong", "oklch(0.55 0.04 255)")),
+      base: toThreeColor(cssVar("--surface", "oklch(0.94 0.015 255)")),
+      selected: toThreeColor(cssVar("--head-selected", "oklch(0.66 0.19 258)")),
+      glow: toThreeColor(cssVar("--head-selected-glow", "oklch(0.78 0.16 258)")),
+    }),
+    [],
   );
 }
 
-function NeckWire({ color }: { color: string }) {
-  const c = useMemo(() => toThreeColor(color), [color]);
-  const rings = useMemo(() => {
-    const lines: THREE.BufferGeometry[] = [];
-    // Verticals
-    const V = 12;
-    for (let i = 0; i < V; i++) {
-      const phi = (i / V) * Math.PI * 2;
-      const x = Math.sin(phi) * NECK_RADIUS;
-      const z = Math.cos(phi) * NECK_RADIUS;
-      const yTop = NECK_CENTER_Y + NECK_HEIGHT / 2;
-      const yBot = NECK_CENTER_Y - NECK_HEIGHT / 2;
-      lines.push(
-        new THREE.BufferGeometry().setFromPoints([
-          new THREE.Vector3(x, yTop, z),
-          new THREE.Vector3(x, yBot, z),
-        ]),
-      );
-    }
-    // Horizontals
-    const H = 4;
-    for (let i = 0; i <= H; i++) {
-      const y = NECK_CENTER_Y - NECK_HEIGHT / 2 + (i / H) * NECK_HEIGHT;
-      const pts: THREE.Vector3[] = [];
-      const SEG = 64;
-      for (let j = 0; j <= SEG; j++) {
-        const phi = (j / SEG) * Math.PI * 2;
-        pts.push(new THREE.Vector3(Math.sin(phi) * NECK_RADIUS, y, Math.cos(phi) * NECK_RADIUS));
-      }
-      lines.push(new THREE.BufferGeometry().setFromPoints(pts));
-    }
-    return lines;
-  }, []);
-  return (
-    <group>
-      {rings.map((g, i) => (
-        <line key={i}>
-          <primitive object={g} attach="geometry" />
-          <lineBasicMaterial color={c} transparent opacity={0.3} />
-        </line>
-      ))}
-    </group>
+/* ---------- build the full head geometry ---------- */
+
+type BuiltHead = {
+  full: THREE.BufferGeometry;                       // whole head+neck for base + edges
+  regions: Record<HeadRegionId, THREE.BufferGeometry | null>;
+  bounds: { yTop: number; yBot: number; yBrow: number; yJaw: number; yChin: number; xMax: number };
+};
+
+/**
+ * The CC0 face-only mesh gives us real facial anatomy (nose, brow, cheek, jaw).
+ * We complete the head by fitting a hemispherical cranium to the face boundary,
+ * add small ear lobes and a neck cylinder. Everything lives in head-local space:
+ *   +Y up, +Z forward (facing the camera), head centred at origin.
+ */
+function buildHead(faceRaw: THREE.BufferGeometry): BuiltHead {
+  // 1. normalise the face mesh to origin + unit-ish scale
+  const face = mergeVertices(faceRaw, 1e-4);
+  face.computeBoundingBox();
+  const bb = face.boundingBox!;
+  const cx = (bb.min.x + bb.max.x) / 2;
+  const cy = (bb.min.y + bb.max.y) / 2;
+  const cz = (bb.min.z + bb.max.z) / 2;
+  const height = bb.max.y - bb.min.y;
+  const s = 1.6 / height; // target head height ~1.6 units
+  const m = new THREE.Matrix4().makeTranslation(-cx, -cy, -cz).premultiply(
+    new THREE.Matrix4().makeScale(s, s, s),
   );
+  face.applyMatrix4(m);
+  face.computeVertexNormals();
+  face.computeBoundingBox();
+  const fbb = face.boundingBox!;
+
+  const yTop = fbb.max.y;
+  const yBot = fbb.min.y;
+  const yJaw = yBot + (yTop - yBot) * 0.28;   // jaw line
+  const yChin = yBot + (yTop - yBot) * 0.12;  // chin bottom
+  const yBrow = yBot + (yTop - yBot) * 0.62;  // brow ridge
+  const xMax = Math.max(-fbb.min.x, fbb.max.x);
+  const zFront = fbb.max.z;
+  const zBack = fbb.min.z;
+
+  /* ---------- 2. cranium: ellipsoidal cap behind the face ---------- */
+  // Head radii — width, height, depth (front-to-back). Depth is large so the
+  // occiput is well behind the face plane, matching a real skull profile.
+  // Cranium sits BEHIND the face plane so the face mesh remains visible from the front.
+  const rx = xMax * 1.02;
+  const ryTop = yTop * 1.05;
+  const ryBot = Math.abs(yJaw) * 0.7;
+  const rzFront = xMax * 0.08;                    // barely pokes in front of ear line
+  const rzBack = Math.abs(zBack) + xMax * 1.15;   // deep occiput
+
+  const cranium = new THREE.SphereGeometry(1, 40, 28);
+  // shift the sphere origin backward, then non-uniformly scale
+  const cranShift = -xMax * 0.35;
+  // Convert to non-uniform ellipsoid with different +Z / -Z radii by editing positions.
+  {
+    const pos = cranium.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const y = pos.getY(i);
+      const z = pos.getZ(i);
+      const ry = y >= 0 ? ryTop : ryBot;
+      const rz = z >= 0 ? rzFront : rzBack;
+      pos.setXYZ(i, x * rx, y * ry, z * rz + cranShift);
+    }
+    pos.needsUpdate = true;
+  }
+  cranium.computeVertexNormals();
+
+  /* ---------- 3. ears: small flattened ellipsoids on the sides ---------- */
+  const buildEar = (side: 1 | -1) => {
+    const ear = new THREE.SphereGeometry(1, 16, 12);
+    const yEar = (yBrow + yJaw) / 2 + (yTop - yBot) * 0.04;
+    const zEar = -xMax * 0.15; // ears sit slightly behind the face plane
+    const earPos = ear.attributes.position;
+    for (let i = 0; i < earPos.count; i++) {
+      const x = earPos.getX(i);
+      const y = earPos.getY(i);
+      const z = earPos.getZ(i);
+      // flat against skull, small oval, tucked back
+      earPos.setXYZ(i, x * 0.035, y * 0.11, z * 0.075);
+    }
+    earPos.needsUpdate = true;
+    ear.translate(side * xMax * 0.92, yEar, zEar);
+    ear.computeVertexNormals();
+    return ear;
+  };
+  const earL = buildEar(1);
+  const earR = buildEar(-1);
+
+  /* ---------- 4. neck: tapered cylinder below the jaw ---------- */
+  const neckR = xMax * 0.5;
+  const neckH = (yTop - yBot) * 0.35;
+  const neckTopY = yChin + 0.02;
+  const neck = new THREE.CylinderGeometry(neckR * 0.9, neckR * 1.05, neckH, 28, 2, true);
+  neck.translate(0, neckTopY - neckH / 2, -xMax * 0.1);
+
+  /* ---------- 5. merge everything into one geometry ---------- */
+  // BufferGeometryUtils.mergeGeometries handles attribute alignment.
+  const parts = [face, cranium, earL, earR, neck].map((g) => {
+    const cloned = g.clone();
+    // Ensure they all have the same attributes: position + normal only
+    const keep = ["position", "normal"];
+    for (const k of Object.keys(cloned.attributes)) {
+      if (!keep.includes(k)) cloned.deleteAttribute(k);
+    }
+    if (!cloned.attributes.normal) cloned.computeVertexNormals();
+    return cloned.toNonIndexed(); // simplifies merging
+  });
+
+  const full = mergePositions(parts);
+  full.computeVertexNormals();
+
+  /* ---------- 6. paint region submeshes ---------- */
+  const regions = paintRegions(full, { yTop, yBot, yBrow, yJaw, yChin, xMax, zFront, zBack });
+
+  return {
+    full,
+    regions,
+    bounds: { yTop, yBot, yBrow, yJaw, yChin, xMax },
+  };
 }
 
-/* ─────────────────────────  region patches  ───────────────────── */
+/** Merge a set of non-indexed geometries that only have position + normal. */
+function mergePositions(geoms: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  let totalPos = 0;
+  for (const g of geoms) totalPos += g.attributes.position.count;
+  const positions = new Float32Array(totalPos * 3);
+  const normals = new Float32Array(totalPos * 3);
+  let offset = 0;
+  for (const g of geoms) {
+    const p = g.attributes.position.array as ArrayLike<number>;
+    const n = g.attributes.normal.array as ArrayLike<number>;
+    for (let i = 0; i < p.length; i++) positions[offset * 3 + i] = p[i];
+    for (let i = 0; i < n.length; i++) normals[offset * 3 + i] = n[i];
+    offset += g.attributes.position.count;
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+  out.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
+  return out;
+}
+
+/**
+ * Assign every triangle of the merged head to one region (or none) based on
+ * the position of its centroid in head-local coords. Follows anatomy, not
+ * simple horizontal/vertical bands.
+ */
+function paintRegions(
+  geom: THREE.BufferGeometry,
+  b: { yTop: number; yBot: number; yBrow: number; yJaw: number; yChin: number; xMax: number; zFront: number; zBack: number },
+): Record<HeadRegionId, THREE.BufferGeometry | null> {
+  const pos = geom.attributes.position.array as Float32Array;
+  const nrm = geom.attributes.normal.array as Float32Array;
+  const triCount = pos.length / 9;
+
+  const buckets: Record<HeadRegionId, number[]> = {
+    forehead: [], left_temple: [], right_temple: [], left_jaw: [], right_jaw: [],
+    left_neck: [], right_neck: [], crown: [], back_head: [],
+  };
+
+  // Rebuild anatomy thresholds against the actual merged bounds so every
+  // triangle lands in exactly one region and nothing is left unassigned.
+  const yTop = b.yTop;
+  const yChin = b.yChin;
+  const H = yTop - b.yBot;
+  const yCrown = yTop - H * 0.28;       // top ~28% of skull
+  const yBrow = yTop - H * 0.42;        // brow ridge
+  const yJaw = yChin + H * 0.15;        // top of jaw / cheek line
+  const xEarSide = b.xMax * 0.65;       // beyond this on X is side-of-head
+
+  for (let t = 0; t < triCount; t++) {
+    const i0 = t * 9;
+    const cx = (pos[i0] + pos[i0 + 3] + pos[i0 + 6]) / 3;
+    const cy = (pos[i0 + 1] + pos[i0 + 4] + pos[i0 + 7]) / 3;
+    const cz = (pos[i0 + 2] + pos[i0 + 5] + pos[i0 + 8]) / 3;
+    const isLeft = cx >= 0;
+
+    // 1. Neck — anything below the chin.
+    if (cy < yChin) {
+      (isLeft ? buckets.left_neck : buckets.right_neck).push(t);
+      continue;
+    }
+
+    // 2. Crown — top cap of the skull.
+    if (cy >= yCrown) {
+      buckets.crown.push(t);
+      continue;
+    }
+
+    // 3. Back of head — occiput, behind the ear line.
+    if (cz < -b.xMax * 0.15) {
+      buckets.back_head.push(t);
+      continue;
+    }
+
+    // 4. Forehead — front face, above brow ridge, roughly centred.
+    if (cy >= yBrow && cz > 0 && Math.abs(cx) < b.xMax * 0.7) {
+      buckets.forehead.push(t);
+      continue;
+    }
+
+    // 5. Temples — sides of the head between brow and jaw.
+    if (cy >= yJaw && Math.abs(cx) >= xEarSide * 0.75) {
+      (isLeft ? buckets.left_temple : buckets.right_temple).push(t);
+      continue;
+    }
+
+    // 6. Everything else on the front-lower face = jaw / cheek.
+    (isLeft ? buckets.left_jaw : buckets.right_jaw).push(t);
+  }
+
+  const out: Record<HeadRegionId, THREE.BufferGeometry | null> = {
+    forehead: null, left_temple: null, right_temple: null, left_jaw: null,
+    right_jaw: null, left_neck: null, right_neck: null, crown: null, back_head: null,
+  };
+  for (const id of HEAD_REGION_IDS) {
+    const tris = buckets[id];
+    if (tris.length === 0) continue;
+    const positions = new Float32Array(tris.length * 9);
+    const normals = new Float32Array(tris.length * 9);
+    for (let k = 0; k < tris.length; k++) {
+      const src = tris[k] * 9;
+      for (let j = 0; j < 9; j++) {
+        positions[k * 9 + j] = pos[src + j];
+        normals[k * 9 + j] = nrm[src + j];
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+    g.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
+    out[id] = g;
+  }
+  return out;
+}
+
+/* ---------- React components ---------- */
+
+function useHeadGeometry(): BuiltHead | null {
+  // OBJLoader returns a Group; extract the merged BufferGeometry.
+  const group = useLoader(OBJLoader, headFaceAsset.url);
+  return useMemo(() => {
+    let face: THREE.BufferGeometry | null = null;
+    group.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh && !face) {
+        face = (obj as THREE.Mesh).geometry as THREE.BufferGeometry;
+      }
+    });
+    if (!face) return null;
+    return buildHead(face);
+  }, [group]);
+}
 
 type RegionMeshProps = {
   id: HeadRegionId;
+  geometry: THREE.BufferGeometry;
   selected: boolean;
   onToggle: (id: HeadRegionId) => void;
-  baseColor: string;
-  selectedColor: string;
-  glowColor: string;
+  selectedColor: THREE.Color;
+  glowColor: THREE.Color;
 };
 
-function HeadRegionMesh({ id, selected, onToggle, baseColor, selectedColor, glowColor }: RegionMeshProps) {
-  const patch = REGION_PATCHES[id];
-  const [hovered, setHovered] = useState(false);
+function RegionMesh({ id, geometry, selected, onToggle, selectedColor, glowColor }: RegionMeshProps) {
   const matRef = useRef<THREE.MeshBasicMaterial>(null);
-
-  const geom = useMemo(() => {
-    if (patch.kind === "head") {
-      // SphereGeometry patch, then scaled to ellipsoid.
-      const g = new THREE.SphereGeometry(
-        HEAD_RADIUS * 1.005,
-        48,
-        32,
-        patch.phiStart,
-        patch.phiLength,
-        patch.thetaStart,
-        patch.thetaLength,
-      );
-      g.scale(HEAD_SCALE[0], HEAD_SCALE[1], HEAD_SCALE[2]);
-      return g;
-    }
-    // Neck patch: open cylinder segment
-    const g = new THREE.CylinderGeometry(
-      NECK_RADIUS * 1.01,
-      NECK_RADIUS * 1.01,
-      NECK_HEIGHT,
-      48,
-      1,
-      true,
-      patch.phiStart,
-      patch.phiLength,
-    );
-    g.translate(0, NECK_CENTER_Y, 0);
-    return g;
-  }, [patch]);
-
-  const baseC = useMemo(() => toThreeColor(baseColor), [baseColor]);
-  const selC = useMemo(() => toThreeColor(selectedColor), [selectedColor]);
-  const glowC = useMemo(() => toThreeColor(glowColor), [glowColor]);
+  const [hovered, setHovered] = useState(false);
 
   useFrame(({ clock }) => {
     if (!matRef.current) return;
     const t = clock.getElapsedTime();
     if (selected) {
       const pulse = 0.5 + 0.5 * Math.sin(t * 2.2);
-      matRef.current.color.copy(selC).lerp(glowC, pulse * 0.5);
+      matRef.current.color.copy(selectedColor).lerp(glowColor, pulse * 0.55);
       matRef.current.opacity = 0.55 + pulse * 0.2;
     } else {
-      matRef.current.color.copy(baseC);
+      matRef.current.color.copy(selectedColor);
       matRef.current.opacity = hovered ? 0.18 : 0.0;
     }
   });
 
-  const handleClick = useCallback(
-    (e: ThreeEvent<MouseEvent>) => {
-      e.stopPropagation();
-      onToggle(id);
-    },
-    [id, onToggle],
-  );
-
   return (
     <mesh
-      geometry={geom}
-      onPointerOver={(e) => {
+      geometry={geometry}
+      onPointerOver={(e: ThreeEvent<PointerEvent>) => {
         e.stopPropagation();
         setHovered(true);
         document.body.style.cursor = "pointer";
@@ -229,7 +332,10 @@ function HeadRegionMesh({ id, selected, onToggle, baseColor, selectedColor, glow
         setHovered(false);
         document.body.style.cursor = "";
       }}
-      onClick={handleClick}
+      onClick={(e: ThreeEvent<MouseEvent>) => {
+        e.stopPropagation();
+        onToggle(id);
+      }}
     >
       <meshBasicMaterial
         ref={matRef}
@@ -237,54 +343,91 @@ function HeadRegionMesh({ id, selected, onToggle, baseColor, selectedColor, glow
         opacity={0}
         side={THREE.DoubleSide}
         depthWrite={false}
+        polygonOffset
+        polygonOffsetFactor={-2}
       />
     </mesh>
   );
 }
 
-/* ─────────────────────────  scene  ───────────────────── */
-
-type Head3DProps = {
+type HeadContentProps = {
   selected: HeadRegionId[];
   onToggle: (id: HeadRegionId) => void;
 };
 
-function Scene({ selected, onToggle }: Head3DProps) {
+function HeadMesh({ selected, onToggle }: HeadContentProps) {
   const tokens = useTokens();
+  const built = useHeadGeometry();
   const selectedSet = useMemo(() => new Set(selected), [selected]);
 
+  const edges = useMemo(
+    () => (built ? new THREE.EdgesGeometry(built.full, 18) : null),
+    [built],
+  );
+
+  useEffect(() => {
+    return () => {
+      edges?.dispose();
+      if (built) {
+        built.full.dispose();
+        for (const g of Object.values(built.regions)) g?.dispose();
+      }
+    };
+  }, [built, edges]);
+
+  if (!built) return null;
+
   return (
-    <>
-      <ambientLight intensity={0.8} />
-      <HeadWire color={tokens.line} />
-      <NeckWire color={tokens.line} />
-      {HEAD_REGION_IDS.map((id) => (
-        <HeadRegionMesh
-          key={id}
-          id={id}
-          selected={selectedSet.has(id)}
-          onToggle={onToggle}
-          baseColor={tokens.lineStrong}
-          selectedColor={tokens.selected}
-          glowColor={tokens.glow}
-        />
-      ))}
-      <OrbitControls
-        enablePan={false}
-        enableZoom={false}
-        minPolarAngle={Math.PI * 0.15}
-        maxPolarAngle={Math.PI * 0.85}
-        rotateSpeed={0.9}
-      />
-    </>
+    <group rotation={[0, 0, 0]}>
+      {/* Silhouette fill — near-background, mostly to occlude far-side lines */}
+      <mesh geometry={built.full} raycast={() => null}>
+        <meshBasicMaterial color={tokens.base} transparent opacity={0.12} depthWrite />
+      </mesh>
+      {/* Anatomical contour lines */}
+      {edges && (
+        <lineSegments geometry={edges} renderOrder={2} raycast={() => null}>
+          <lineBasicMaterial color={tokens.lineStrong} transparent opacity={0.85} />
+        </lineSegments>
+      )}
+      {/* Selectable regions on the actual head surface */}
+      {HEAD_REGION_IDS.map((id) => {
+        const g = built.regions[id];
+        if (!g) return null;
+        return (
+          <RegionMesh
+            key={id}
+            id={id}
+            geometry={g}
+            selected={selectedSet.has(id)}
+            onToggle={onToggle}
+            selectedColor={tokens.selected}
+            glowColor={tokens.glow}
+          />
+        );
+      })}
+    </group>
   );
 }
 
-export function Head3D({ selected, onToggle }: Head3DProps) {
+function Fallback() {
+  return null;
+}
+
+export function Head3D({ selected, onToggle }: HeadContentProps) {
   return (
     <div className="w-full h-full">
-      <Canvas camera={{ position: [0, 0.1, 3.6], fov: 40 }} dpr={[1, 2]}>
-        <Scene selected={selected} onToggle={onToggle} />
+      <Canvas camera={{ position: [0, 0.05, 3.2], fov: 32 }} dpr={[1, 2]}>
+        <ambientLight intensity={1} />
+        <Suspense fallback={<Fallback />}>
+          <HeadMesh selected={selected} onToggle={onToggle} />
+        </Suspense>
+        <OrbitControls
+          enablePan={false}
+          enableZoom={false}
+          minPolarAngle={Math.PI * 0.1}
+          maxPolarAngle={Math.PI * 0.9}
+          rotateSpeed={0.9}
+        />
       </Canvas>
     </div>
   );
