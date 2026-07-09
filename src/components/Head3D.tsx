@@ -196,14 +196,6 @@ function paintRegions(
   const pos = geom.attributes.position.array as Float32Array;
   const nrm = geom.attributes.normal.array as Float32Array;
   const triCount = pos.length / 9;
-  let yMin = Infinity, yMax = -Infinity, zMin = Infinity, zMax = -Infinity;
-  for (let i = 0; i < pos.length; i += 3) {
-    if (pos[i + 1] < yMin) yMin = pos[i + 1];
-    if (pos[i + 1] > yMax) yMax = pos[i + 1];
-    if (pos[i + 2] < zMin) zMin = pos[i + 2];
-    if (pos[i + 2] > zMax) zMax = pos[i + 2];
-  }
-  console.log("[Head3D] merged bounds", { yMin, yMax, zMin, zMax, yChin: b.yChin, yTop: b.yTop, xMax: b.xMax });
 
   const buckets: Record<HeadRegionId, number[]> = {
     forehead: [], left_temple: [], right_temple: [], left_jaw: [], right_jaw: [],
@@ -219,7 +211,6 @@ function paintRegions(
   const yBrow = yTop - H * 0.42;        // brow ridge
   const yJaw = yChin + H * 0.15;        // top of jaw / cheek line
   const xEarSide = b.xMax * 0.65;       // beyond this on X is side-of-head
-  console.log("[Head3D] thresholds", { yTop, yBot: b.yBot, yChin, yCrown, yBrow, yJaw, xMax: b.xMax });
 
   for (let t = 0; t < triCount; t++) {
     const i0 = t * 9;
@@ -282,12 +273,6 @@ function paintRegions(
     g.setAttribute("position", new THREE.BufferAttribute(positions, 3));
     g.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
     out[id] = g;
-  }
-  if (typeof console !== "undefined") {
-    console.log(
-      "[Head3D] region tri counts",
-      JSON.stringify(Object.fromEntries(HEAD_REGION_IDS.map((id) => [id, buckets[id].length]))),
-    );
   }
   return out;
 }
