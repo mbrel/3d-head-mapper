@@ -1,22 +1,51 @@
-import { useMemo, useState, useEffect, Suspense } from "react";
-import { Canvas, useLoader, type ThreeEvent } from "@react-three/fiber";
+import { useMemo, useRef, useState, useEffect, Suspense } from "react";
+import { Canvas, useFrame, useLoader, type ThreeEvent } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import headUrl from "@/assets/head.glb?url";
 import { HEAD_REGION_IDS, type HeadRegionId } from "@/lib/headRegions";
 
-/* ---------- fixed colours (per spec) ---------- */
+/* ---------- colour tokens ---------- */
 
-const HOVER_COLOR = new THREE.Color("#DCE8FE");
-const SELECTED_COLOR = new THREE.Color("#4F86F7");
-const HEAD_FILL = new THREE.Color("#FFFFFF");
+function cssVar(name: string, fallback: string): string {
+  if (typeof window === "undefined") return fallback;
+  const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  return v || fallback;
+}
+
+function toThreeColor(css: string): THREE.Color {
+  if (typeof document === "undefined") return new THREE.Color("#7aa2ff");
+  const el = document.createElement("div");
+  el.style.color = css;
+  document.body.appendChild(el);
+  const rgb = getComputedStyle(el).color;
+  document.body.removeChild(el);
+  const m = rgb.match(/rgba?\(([^)]+)\)/);
+  if (!m) return new THREE.Color("#7aa2ff");
+  const [r, g, b] = m[1].split(",").map((s) => parseFloat(s.trim()) / 255);
+  return new THREE.Color(r, g, b);
+}
+
+function useTokens() {
+  return useMemo(
+    () => ({
+      line: toThreeColor(cssVar("--head-line", "oklch(0.72 0.03 255)")),
+      lineStrong: toThreeColor(cssVar("--head-line-strong", "oklch(0.55 0.04 255)")),
+      base: toThreeColor(cssVar("--surface", "oklch(0.94 0.015 255)")),
+      selected: toThreeColor(cssVar("--head-selected", "oklch(0.66 0.19 258)")),
+      glow: toThreeColor(cssVar("--head-selected-glow", "oklch(0.78 0.16 258)")),
+    }),
+    [],
+  );
+}
 
 /* ---------- build the full head geometry ---------- */
 
 type BuiltHead = {
-  full: THREE.BufferGeometry;                       // whole head+neck silhouette
+  full: THREE.BufferGeometry;                       // whole head+neck for base + edges
   regions: Record<HeadRegionId, THREE.BufferGeometry | null>;
+  regionEdges: Record<HeadRegionId, THREE.BufferGeometry | null>;
   bounds: { yTop: number; yBot: number; yBrow: number; yJaw: number; yChin: number; xMax: number };
 };
 
@@ -65,12 +94,24 @@ function buildHead(faceRaw: THREE.BufferGeometry): BuiltHead {
   const full = mergePositions(parts);
   full.computeVertexNormals();
 
-  /* ---------- 6. paint region submeshes (with soft-alpha border ring) ---------- */
+  /* ---------- 6. paint region submeshes ---------- */
   const regions = paintRegions(full, { yTop, yBot, yBrow, yJaw, yChin, xMax, zFront, zBack });
+
+  /* ---------- 7. boundary outlines for each region ---------- */
+  const regionEdges: Record<HeadRegionId, THREE.BufferGeometry | null> = {
+    forehead: null, left_temple: null, right_temple: null, left_jaw: null,
+    right_jaw: null, left_neck: null, right_neck: null, crown: null, back_head: null,
+  };
+  const surfaceMesh = new THREE.Mesh(full);
+  for (const id of HEAD_REGION_IDS) {
+    const g = regions[id];
+    if (g) regionEdges[id] = boundaryEdges(g, surfaceMesh);
+  }
 
   return {
     full,
     regions,
+    regionEdges,
     bounds: { yTop, yBot, yBrow, yJaw, yChin, xMax },
   };
 }
@@ -220,117 +261,154 @@ function paintRegions(
     // but not selectable.
   }
 
-  // Build a global key -> triangle-index map so we can grow each region by
-  // one triangle ring and compute a smooth per-vertex alpha falloff.
-  const q = 1e4;
-  const keyOf = (x: number, y: number, z: number) =>
-    `${Math.round(x * q)},${Math.round(y * q)},${Math.round(z * q)}`;
-  const triKeys: [string, string, string][] = new Array(triCount);
-  const keyToTris = new Map<string, number[]>();
-  for (let t = 0; t < triCount; t++) {
-    const i0 = t * 9;
-    const k0 = keyOf(pos[i0],     pos[i0 + 1], pos[i0 + 2]);
-    const k1 = keyOf(pos[i0 + 3], pos[i0 + 4], pos[i0 + 5]);
-    const k2 = keyOf(pos[i0 + 6], pos[i0 + 7], pos[i0 + 8]);
-    triKeys[t] = [k0, k1, k2];
-    for (const k of [k0, k1, k2]) {
-      const list = keyToTris.get(k);
-      if (list) list.push(t);
-      else keyToTris.set(k, [t]);
-    }
-  }
-
   const out: Record<HeadRegionId, THREE.BufferGeometry | null> = {
     forehead: null, left_temple: null, right_temple: null, left_jaw: null,
     right_jaw: null, left_neck: null, right_neck: null, crown: null, back_head: null,
   };
   for (const id of HEAD_REGION_IDS) {
-    const coreTris = buckets[id];
-    if (coreTris.length === 0) continue;
-    const coreSet = new Set(coreTris);
-
-    // Add a one-ring of border triangles so the visible perimeter sits
-    // inside triangles, not along their edges.
-    const patchSet = new Set<number>(coreSet);
-    for (const t of coreTris) {
-      const [k0, k1, k2] = triKeys[t];
-      for (const k of [k0, k1, k2]) {
-        const list = keyToTris.get(k);
-        if (!list) continue;
-        for (const nt of list) patchSet.add(nt);
-      }
-    }
-
-    // Per-vertex-key alpha: fraction of adjacent patch triangles that are
-    // in the core anatomical set. Interior => 1, pure border => 0.
-    const keyCore = new Map<string, number>();
-    const keyTotal = new Map<string, number>();
-    for (const t of patchSet) {
-      const inCore = coreSet.has(t);
-      const [k0, k1, k2] = triKeys[t];
-      for (const k of [k0, k1, k2]) {
-        keyTotal.set(k, (keyTotal.get(k) ?? 0) + 1);
-        if (inCore) keyCore.set(k, (keyCore.get(k) ?? 0) + 1);
-      }
-    }
-    const alpha = new Map<string, number>();
-    for (const [k, tot] of keyTotal) {
-      alpha.set(k, (keyCore.get(k) ?? 0) / tot);
-    }
-
-    // Laplacian smoothing (2 passes) over patch-internal key adjacency,
-    // so the alpha falloff follows a smooth contour rather than the raw
-    // mesh edges. Border keys (alpha 0) act as an anchor.
-    const neighbors = new Map<string, Set<string>>();
-    const addN = (a: string, b: string) => {
-      let s = neighbors.get(a);
-      if (!s) { s = new Set(); neighbors.set(a, s); }
-      s.add(b);
-    };
-    for (const t of patchSet) {
-      const [k0, k1, k2] = triKeys[t];
-      addN(k0, k1); addN(k1, k0);
-      addN(k1, k2); addN(k2, k1);
-      addN(k2, k0); addN(k0, k2);
-    }
-    for (let pass = 0; pass < 2; pass++) {
-      const next = new Map<string, number>();
-      for (const [k, a] of alpha) {
-        const ns = neighbors.get(k);
-        if (!ns || ns.size === 0) { next.set(k, a); continue; }
-        let sum = 0;
-        for (const n of ns) sum += alpha.get(n) ?? 0;
-        const avg = sum / ns.size;
-        // Preserve pure-border zeros so the fade actually reaches transparent.
-        next.set(k, a === 0 ? 0 : a * 0.5 + avg * 0.5);
-      }
-      for (const [k, v] of next) alpha.set(k, v);
-    }
-
-    // Emit non-indexed geometry with an aRegion attribute per corner.
-    const patchTris = [...patchSet];
-    const N = patchTris.length;
-    const positions = new Float32Array(N * 9);
-    const normals = new Float32Array(N * 9);
-    const aRegion = new Float32Array(N * 3);
-    for (let k = 0; k < N; k++) {
-      const src = patchTris[k] * 9;
+    const tris = buckets[id];
+    if (tris.length === 0) continue;
+    const positions = new Float32Array(tris.length * 9);
+    const normals = new Float32Array(tris.length * 9);
+    for (let k = 0; k < tris.length; k++) {
+      const src = tris[k] * 9;
       for (let j = 0; j < 9; j++) {
         positions[k * 9 + j] = pos[src + j];
         normals[k * 9 + j] = nrm[src + j];
       }
-      const keys = triKeys[patchTris[k]];
-      aRegion[k * 3    ] = alpha.get(keys[0]) ?? 0;
-      aRegion[k * 3 + 1] = alpha.get(keys[1]) ?? 0;
-      aRegion[k * 3 + 2] = alpha.get(keys[2]) ?? 0;
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.BufferAttribute(positions, 3));
     g.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
-    g.setAttribute("aRegion", new THREE.BufferAttribute(aRegion, 1));
     out[id] = g;
   }
   return out;
+}
+
+/**
+ * Compute the boundary edge loop of a non-indexed triangle patch. Any edge
+ * that appears in exactly one triangle of the patch is a boundary edge.
+ * Returns a BufferGeometry suitable for THREE.LineSegments.
+ */
+function boundaryEdges(
+  patch: THREE.BufferGeometry,
+  surface: THREE.Mesh,
+): THREE.BufferGeometry {
+  const p = patch.attributes.position.array as Float32Array;
+  const triCount = p.length / 9;
+  // Quantize vertices so shared edges match despite float noise.
+  const q = 1e4;
+  const key = (x: number, y: number, z: number) =>
+    `${Math.round(x * q)},${Math.round(y * q)},${Math.round(z * q)}`;
+  type V3 = [number, number, number];
+  const vertPos = new Map<string, V3>();
+  const edgeCount = new Map<string, number>();
+  const edgeEnds = new Map<string, [string, string]>();
+  const addEdge = (a: V3, b: V3) => {
+    const ka = key(a[0], a[1], a[2]);
+    const kb = key(b[0], b[1], b[2]);
+    vertPos.set(ka, a);
+    vertPos.set(kb, b);
+    const k = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
+    edgeCount.set(k, (edgeCount.get(k) ?? 0) + 1);
+    if (!edgeEnds.has(k)) edgeEnds.set(k, [ka, kb]);
+  };
+  for (let t = 0; t < triCount; t++) {
+    const o = t * 9;
+    const A: V3 = [p[o], p[o + 1], p[o + 2]];
+    const B: V3 = [p[o + 3], p[o + 4], p[o + 5]];
+    const C: V3 = [p[o + 6], p[o + 7], p[o + 8]];
+    addEdge(A, B);
+    addEdge(B, C);
+    addEdge(C, A);
+  }
+
+  // Build adjacency graph from boundary edges only.
+  const adj = new Map<string, string[]>();
+  for (const [k, n] of edgeCount) {
+    if (n !== 1) continue;
+    const [ka, kb] = edgeEnds.get(k)!;
+    (adj.get(ka) ?? adj.set(ka, []).get(ka)!).push(kb);
+    (adj.get(kb) ?? adj.set(kb, []).get(kb)!).push(ka);
+  }
+
+  // Chain boundary edges into ordered polylines (may be open or closed).
+  const visited = new Set<string>();
+  const chains: { pts: V3[]; closed: boolean }[] = [];
+  for (const start of adj.keys()) {
+    if (visited.has(start)) continue;
+    const keys: string[] = [];
+    let prev: string | null = null;
+    let cur: string | null = start;
+    let guard = 0;
+    while (cur && !visited.has(cur) && guard++ < 200000) {
+      visited.add(cur);
+      keys.push(cur);
+      const next: string | undefined = (adj.get(cur) ?? []).find(
+        (n) => n !== prev && !visited.has(n),
+      );
+      prev = cur;
+      cur = next ?? null;
+    }
+    if (keys.length < 4) continue;
+    // Closed if the last vertex is adjacent to the start vertex.
+    const closed = (adj.get(keys[keys.length - 1]) ?? []).includes(keys[0]);
+    chains.push({ pts: keys.map((k) => vertPos.get(k)!), closed });
+  }
+
+  // Chaikin corner-cutting, 2 iterations, closed loops.
+  const chaikin = (pts: V3[], closed: boolean): V3[] => {
+    const out: V3[] = [];
+    const n = pts.length;
+    if (n < 2) return pts;
+    if (!closed) out.push(pts[0]);
+    const last = closed ? n : n - 1;
+    for (let i = 0; i < last; i++) {
+      const a = pts[i];
+      const b = pts[(i + 1) % n];
+      out.push([a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25, a[2] * 0.75 + b[2] * 0.25]);
+      out.push([a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75, a[2] * 0.25 + b[2] * 0.75]);
+    }
+    if (!closed) out.push(pts[n - 1]);
+    return out;
+  };
+
+  // Snap each smoothed vertex back onto the head surface by raycasting from
+  // outside toward the head centre through the point.
+  const raycaster = new THREE.Raycaster();
+  const centre = new THREE.Vector3(0, 0, 0);
+  const snap = (v: V3): V3 => {
+    const p = new THREE.Vector3(v[0], v[1], v[2]);
+    const dir = p.clone().sub(centre).normalize();
+    const origin = p.clone().add(dir.clone().multiplyScalar(2));
+    raycaster.set(origin, dir.clone().negate());
+    const hits = raycaster.intersectObject(surface, false);
+    if (hits.length > 0) {
+      const h = hits[0].point;
+      return [h.x, h.y, h.z];
+    }
+    return v;
+  };
+
+  const segs: number[] = [];
+  const MAX_SEG = 0.12; // world units; drop long jumps across mesh gaps
+  for (const chain of chains) {
+    let pts = chaikin(chaikin(chain.pts, chain.closed), chain.closed);
+    pts = pts.map(snap);
+    const n = pts.length;
+    const last = chain.closed ? n : n - 1;
+    for (let i = 0; i < last; i++) {
+      const a = pts[i];
+      const b = pts[(i + 1) % n];
+      const dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2];
+      if (dx * dx + dy * dy + dz * dz > MAX_SEG * MAX_SEG) continue;
+      segs.push(a[0], a[1], a[2], b[0], b[1], b[2]);
+    }
+  }
+
+  const geom = new THREE.BufferGeometry();
+  geom.setAttribute("position", new THREE.BufferAttribute(new Float32Array(segs), 3));
+  return geom;
 }
 
 /* ---------- React components ---------- */
@@ -372,70 +450,35 @@ function useHeadGeometry(): BuiltHead | null {
   }, [gltf]);
 }
 
-/* ---------- region material: soft-edge shader ---------- */
-
-const REGION_VERT = /* glsl */ `
-  attribute float aRegion;
-  varying float vRegion;
-  void main() {
-    vRegion = aRegion;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-  }
-`;
-
-const REGION_FRAG = /* glsl */ `
-  precision mediump float;
-  uniform vec3 uColor;
-  uniform float uOpacity;
-  varying float vRegion;
-  void main() {
-    float a = smoothstep(0.18, 0.62, vRegion) * uOpacity;
-    if (a <= 0.001) discard;
-    gl_FragColor = vec4(uColor, a);
-  }
-`;
-
 type RegionMeshProps = {
   id: HeadRegionId;
   geometry: THREE.BufferGeometry;
   selected: boolean;
   onToggle: (id: HeadRegionId) => void;
+  selectedColor: THREE.Color;
+  glowColor: THREE.Color;
 };
 
-function RegionMesh({ id, geometry, selected, onToggle }: RegionMeshProps) {
+function RegionMesh({ id, geometry, selected, onToggle, selectedColor, glowColor }: RegionMeshProps) {
+  const matRef = useRef<THREE.MeshBasicMaterial>(null);
   const [hovered, setHovered] = useState(false);
 
-  const material = useMemo(() => {
-    return new THREE.ShaderMaterial({
-      vertexShader: REGION_VERT,
-      fragmentShader: REGION_FRAG,
-      uniforms: {
-        uColor: { value: new THREE.Color("#DCE8FE") },
-        uOpacity: { value: 0 },
-      },
-      transparent: true,
-      depthWrite: false,
-      side: THREE.FrontSide,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
-    });
-  }, []);
-
-  useEffect(() => {
-    const color = selected ? SELECTED_COLOR : HOVER_COLOR;
-    (material.uniforms.uColor.value as THREE.Color).copy(color);
-    material.uniforms.uOpacity.value = selected || hovered ? 1 : 0;
-    material.needsUpdate = false;
-  }, [material, selected, hovered]);
-
-  useEffect(() => () => material.dispose(), [material]);
+  useFrame(({ clock }) => {
+    if (!matRef.current) return;
+    const t = clock.getElapsedTime();
+    if (selected) {
+      const pulse = 0.5 + 0.5 * Math.sin(t * 2.2);
+      matRef.current.color.copy(selectedColor).lerp(glowColor, pulse * 0.55);
+      matRef.current.opacity = 0.55 + pulse * 0.2;
+    } else {
+      matRef.current.color.copy(selectedColor);
+      matRef.current.opacity = hovered ? 0.18 : 0.0;
+    }
+  });
 
   return (
     <mesh
       geometry={geometry}
-      material={material}
-      renderOrder={3}
       onPointerOver={(e: ThreeEvent<PointerEvent>) => {
         e.stopPropagation();
         setHovered(true);
@@ -449,7 +492,17 @@ function RegionMesh({ id, geometry, selected, onToggle }: RegionMeshProps) {
         e.stopPropagation();
         onToggle(id);
       }}
-    />
+    >
+      <meshBasicMaterial
+        ref={matRef}
+        transparent
+        opacity={0}
+        side={THREE.DoubleSide}
+        depthWrite={false}
+        polygonOffset
+        polygonOffsetFactor={-2}
+      />
+    </mesh>
   );
 }
 
@@ -459,28 +512,40 @@ type HeadContentProps = {
 };
 
 function HeadMesh({ selected, onToggle }: HeadContentProps) {
+  const tokens = useTokens();
   const built = useHeadGeometry();
   const selectedSet = useMemo(() => new Set(selected), [selected]);
 
+  const edges = useMemo(
+    () => (built ? new THREE.EdgesGeometry(built.full, 18) : null),
+    [built],
+  );
+
   useEffect(() => {
     return () => {
+      edges?.dispose();
       if (built) {
         built.full.dispose();
         for (const g of Object.values(built.regions)) g?.dispose();
+        for (const g of Object.values(built.regionEdges)) g?.dispose();
       }
     };
-  }, [built]);
+  }, [built, edges]);
 
   if (!built) return null;
 
   return (
     <group rotation={[0, 0, 0]}>
-      {/* Silhouette fill — occludes far-side region patches so back-facing
-          selections don't bleed through, and gives the head a solid white
-          form on the white background. */}
-      <mesh geometry={built.full} raycast={() => null} renderOrder={1}>
-        <meshBasicMaterial color={HEAD_FILL} />
+      {/* Silhouette fill — near-background, mostly to occlude far-side lines */}
+      <mesh geometry={built.full} raycast={() => null}>
+        <meshBasicMaterial color={tokens.base} transparent opacity={0.12} depthWrite />
       </mesh>
+      {/* Anatomical contour lines */}
+      {edges && (
+        <lineSegments geometry={edges} renderOrder={2} raycast={() => null}>
+          <lineBasicMaterial color={tokens.lineStrong} transparent opacity={0.85} />
+        </lineSegments>
+      )}
       {/* Selectable regions on the actual head surface */}
       {HEAD_REGION_IDS.map((id) => {
         const g = built.regions[id];
@@ -492,6 +557,8 @@ function HeadMesh({ selected, onToggle }: HeadContentProps) {
             geometry={g}
             selected={selectedSet.has(id)}
             onToggle={onToggle}
+            selectedColor={tokens.selected}
+            glowColor={tokens.glow}
           />
         );
       })}
@@ -505,13 +572,8 @@ function Fallback() {
 
 export function Head3D({ selected, onToggle }: HeadContentProps) {
   return (
-    <div className="w-full h-full" style={{ background: "#FFFFFF" }}>
-      <Canvas
-        camera={{ position: [0, 0.05, 3.2], fov: 32 }}
-        dpr={[1, 2]}
-        gl={{ alpha: true, antialias: true }}
-        style={{ background: "#FFFFFF" }}
-      >
+    <div className="w-full h-full">
+      <Canvas camera={{ position: [0, 0.05, 3.2], fov: 32 }} dpr={[1, 2]}>
         <ambientLight intensity={1} />
         <Suspense fallback={<Fallback />}>
           <HeadMesh selected={selected} onToggle={onToggle} />
