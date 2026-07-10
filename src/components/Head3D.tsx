@@ -515,7 +515,6 @@ function HeadMesh({ selected, onToggle }: HeadContentProps) {
       if (built) {
         built.full.dispose();
         for (const g of Object.values(built.regions)) g?.dispose();
-        for (const g of Object.values(built.regionEdges)) g?.dispose();
       }
     };
   }, [built, edges]);
