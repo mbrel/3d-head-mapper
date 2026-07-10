@@ -33,8 +33,8 @@ function useTokens() {
       line: toThreeColor(cssVar("--head-line", "oklch(0.72 0.03 255)")),
       lineStrong: toThreeColor(cssVar("--head-line-strong", "oklch(0.55 0.04 255)")),
       base: toThreeColor(cssVar("--surface", "oklch(0.94 0.015 255)")),
-      selected: toThreeColor(cssVar("--head-selected", "oklch(0.66 0.19 258)")),
-      glow: toThreeColor(cssVar("--head-selected-glow", "oklch(0.78 0.16 258)")),
+      selected: toThreeColor(cssVar("--head-selected", "oklch(0.96 0.03 255)")),
+      glow: toThreeColor(cssVar("--head-selected-glow", "oklch(0.98 0.02 255)")),
     }),
     [],
   );
