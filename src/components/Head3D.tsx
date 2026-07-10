@@ -171,20 +171,20 @@ function buildRegionPatches(
     {
       id: "crown",
       pts: [
-        V(-W * 0.32, yAbove,  W * 0.30),
-        V( W * 0.32, yAbove,  W * 0.30),
-        V( W * 0.32, yAbove, -W * 0.30),
-        V(-W * 0.32, yAbove, -W * 0.30),
+        V(-W * 0.22, yAbove,  W * 0.22),
+        V( W * 0.22, yAbove,  W * 0.22),
+        V( W * 0.22, yAbove, -W * 0.22),
+        V(-W * 0.22, yAbove, -W * 0.22),
       ],
       normal: V(0, 1, 0),
     },
     {
       id: "back_head",
       pts: [
-        V( W * 0.34, yJawTop,   zBackPlane),
-        V(-W * 0.34, yJawTop,   zBackPlane),
-        V(-W * 0.34, yCrownBot, zBackPlane),
-        V( W * 0.34, yCrownBot, zBackPlane),
+        V( W * 0.26, yJawTop   + H * 0.02, -W * 0.6),
+        V(-W * 0.26, yJawTop   + H * 0.02, -W * 0.6),
+        V(-W * 0.26, yCrownBot - H * 0.02, -W * 0.6),
+        V( W * 0.26, yCrownBot - H * 0.02, -W * 0.6),
       ],
       normal: V(0, 0, -1),
     },
@@ -217,13 +217,15 @@ function buildRegionPatches(
   }
 
   for (const side of [1, -1] as const) {
+    const xInner = side * W * 0.05;
+    const xOuter = side * W * 0.32;
     quads.push({
       id: side === 1 ? "left_neck" : "right_neck",
       pts: [
-        V(side * W * 0.05, yNeckBot, zFrontPlane),
-        V(side * W * 0.32, yNeckBot, zFrontPlane),
-        V(side * W * 0.32, yNeckTop, zFrontPlane),
-        V(side * W * 0.05, yNeckTop, zFrontPlane),
+        V(side === 1 ? xInner : xOuter, yNeckBot, zFrontPlane),
+        V(side === 1 ? xOuter : xInner, yNeckBot, zFrontPlane),
+        V(side === 1 ? xOuter : xInner, yNeckTop, zFrontPlane),
+        V(side === 1 ? xInner : xOuter, yNeckTop, zFrontPlane),
       ],
       normal: V(side * 0.25, 0, 1).normalize(),
     });
