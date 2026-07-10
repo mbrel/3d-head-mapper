@@ -45,6 +45,7 @@ function useTokens() {
 type BuiltHead = {
   full: THREE.BufferGeometry;                       // whole head+neck for base + edges
   regions: Record<HeadRegionId, THREE.BufferGeometry | null>;
+  regionEdges: Record<HeadRegionId, THREE.BufferGeometry | null>;
   bounds: { yTop: number; yBot: number; yBrow: number; yJaw: number; yChin: number; xMax: number };
 };
 
@@ -150,9 +151,20 @@ function buildHead(faceRaw: THREE.BufferGeometry): BuiltHead {
   /* ---------- 6. paint region submeshes ---------- */
   const regions = paintRegions(full, { yTop, yBot, yBrow, yJaw, yChin, xMax, zFront, zBack });
 
+  /* ---------- 7. boundary outlines for each region ---------- */
+  const regionEdges: Record<HeadRegionId, THREE.BufferGeometry | null> = {
+    forehead: null, left_temple: null, right_temple: null, left_jaw: null,
+    right_jaw: null, left_neck: null, right_neck: null, crown: null, back_head: null,
+  };
+  for (const id of HEAD_REGION_IDS) {
+    const g = regions[id];
+    if (g) regionEdges[id] = boundaryEdges(g);
+  }
+
   return {
     full,
     regions,
+    regionEdges,
     bounds: { yTop, yBot, yBrow, yJaw, yChin, xMax },
   };
 }
@@ -197,15 +209,18 @@ function paintRegions(
 
   // Anatomical thresholds against the actual composite mesh bounds.
   const yTop = b.yTop;
-  const H = yTop - b.yBot;
+  const yBot = b.yBot;
+  const H = yTop - yBot;
   const W = b.xMax;
+  const gap = H * 0.015;                     // ~1.5% gap between neighbouring regions
   const yHairline = yTop - H * 0.18;
   const yBrow     = yTop - H * 0.40;
   const yEyeLine  = yTop - H * 0.46;
   const yMouth    = yTop - H * 0.68;
   const yJawTop   = yTop - H * 0.78;
   const yChin     = yTop - H * 0.90;
-  const xTempleIn = W * 0.45;
+  const xTempleIn = W * 0.48;
+  const xTempleOut = W * 0.75;
   const xEarMin   = W * 0.78;
   const xEarMax   = W * 0.98;
 
@@ -224,50 +239,66 @@ function paintRegions(
     const isLeft = cx >= 0;
     const ax = Math.abs(cx);
 
-    // 1. Neck — below chin, side-facing (skip underside of jaw).
-    if (cy < yChin && nUp < 0.2) {
-      (isLeft ? buckets.left_neck : buckets.right_neck).push(t);
-      continue;
-    }
-
-    // 2. Crown — top scalp cap, normal points up.
-    if (cy >= yHairline && nUp > 0.35) {
-      buckets.crown.push(t);
-      continue;
-    }
-
-    // 3. Back of head — occiput. Excludes neck (already handled) and crown.
-    if (cz < -W * 0.10 && cy >= yChin) {
-      buckets.back_head.push(t);
-      continue;
-    }
-
-    // 4. Ears — excluded from all regions.
+    // 0. Ears — excluded from all regions.
     if (ax >= xEarMin && ax <= xEarMax && cy >= yMouth && cy <= yEyeLine && nSide > 0.6) {
       continue;
     }
 
-    // 5. Temples — between eye line and hairline, side-facing, outside central face.
-    if (cy >= yEyeLine && cy < yHairline && ax >= xTempleIn && nSide > 0.45) {
+    // 1. Crown — top scalp cap only. Must be well above hairline and pointing up.
+    if (cy > yHairline + gap && nUp > 0.55 && cy > yTop - H * 0.22) {
+      buckets.crown.push(t);
+      continue;
+    }
+
+    // 2. Back of head — rear skull. Excludes crown (handled) and neck.
+    if (
+      cz < -W * 0.15 && nFront < -0.2 &&
+      cy >= yChin + gap && cy < yTop - H * 0.05 &&
+      nUp < 0.55
+    ) {
+      buckets.back_head.push(t);
+      continue;
+    }
+
+    // 3. Neck — side/front of neck below jaw. Excludes underside of jaw,
+    //    shoulders/chest (bottom), and back centre.
+    if (
+      cy < yChin - gap && cy > yBot + H * 0.05 &&
+      nUp > -0.3 && nSide > 0.35 &&
+      ax > W * 0.10 && cz > -W * 0.20
+    ) {
+      (isLeft ? buckets.left_neck : buckets.right_neck).push(t);
+      continue;
+    }
+
+    // 4. Temples — between outer eye and hairline, side-facing.
+    if (
+      cy >= yEyeLine + gap && cy < yHairline - gap &&
+      ax >= xTempleIn && ax <= xTempleOut &&
+      nSide > 0.5 && cz > -W * 0.10
+    ) {
       (isLeft ? buckets.left_temple : buckets.right_temple).push(t);
       continue;
     }
 
-    // 6. Forehead — front-facing band above brow, below hairline, near face plane.
+    // 5. Forehead — front-facing band above brow, below hairline, excludes
+    //    nose bridge (narrow central strip just above brow) and temples.
     if (
-      cy >= yBrow && cy < yHairline &&
-      cz > 0 && nFront > 0.55 &&
-      ax < xTempleIn && cz < W * 0.55
+      cy >= yBrow + gap && cy < yHairline - gap &&
+      cz > W * 0.15 && nFront > 0.6 &&
+      ax < xTempleIn - gap
     ) {
       buckets.forehead.push(t);
       continue;
     }
 
-    // 7. Jaw — lower lateral face along the jawbone. Excludes chin / lips centre.
+    // 6. Jaw — lower lateral face along the jawbone. Excludes chin centre,
+    //    lips, and neck.
     if (
-      cy >= yChin && cy < yJawTop &&
-      cz > -W * 0.05 && nFront > 0.35 &&
-      ax >= W * 0.15
+      cy >= yChin + gap && cy < yJawTop - gap &&
+      cz > -W * 0.05 && nFront > 0.4 &&
+      ax >= W * 0.20 && ax <= W * 0.70 &&
+      cy < yMouth - H * 0.02
     ) {
       (isLeft ? buckets.left_jaw : buckets.right_jaw).push(t);
       continue;
@@ -299,6 +330,51 @@ function paintRegions(
     out[id] = g;
   }
   return out;
+}
+
+/**
+ * Compute the boundary edge loop of a non-indexed triangle patch. Any edge
+ * that appears in exactly one triangle of the patch is a boundary edge.
+ * Returns a BufferGeometry suitable for THREE.LineSegments.
+ */
+function boundaryEdges(patch: THREE.BufferGeometry): THREE.BufferGeometry {
+  const p = patch.attributes.position.array as Float32Array;
+  const triCount = p.length / 9;
+  // Quantize vertices so shared edges match despite float noise.
+  const q = 1e4;
+  const key = (x: number, y: number, z: number) =>
+    `${Math.round(x * q)},${Math.round(y * q)},${Math.round(z * q)}`;
+  const edgeCount = new Map<string, number>();
+  const edgeVerts = new Map<string, [number, number, number, number, number, number]>();
+  const addEdge = (
+    ax: number, ay: number, az: number,
+    bx: number, by: number, bz: number,
+  ) => {
+    const ka = key(ax, ay, az);
+    const kb = key(bx, by, bz);
+    const k = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
+    edgeCount.set(k, (edgeCount.get(k) ?? 0) + 1);
+    if (!edgeVerts.has(k)) edgeVerts.set(k, [ax, ay, az, bx, by, bz]);
+  };
+  for (let t = 0; t < triCount; t++) {
+    const o = t * 9;
+    const ax = p[o], ay = p[o + 1], az = p[o + 2];
+    const bx = p[o + 3], by = p[o + 4], bz = p[o + 5];
+    const cx = p[o + 6], cy = p[o + 7], cz = p[o + 8];
+    addEdge(ax, ay, az, bx, by, bz);
+    addEdge(bx, by, bz, cx, cy, cz);
+    addEdge(cx, cy, cz, ax, ay, az);
+  }
+  const out: number[] = [];
+  for (const [k, n] of edgeCount) {
+    if (n === 1) {
+      const v = edgeVerts.get(k)!;
+      out.push(v[0], v[1], v[2], v[3], v[4], v[5]);
+    }
+  }
+  const geom = new THREE.BufferGeometry();
+  geom.setAttribute("position", new THREE.BufferAttribute(new Float32Array(out), 3));
+  return geom;
 }
 
 /* ---------- React components ---------- */
@@ -417,6 +493,7 @@ function HeadMesh({ selected, onToggle }: HeadContentProps) {
       if (built) {
         built.full.dispose();
         for (const g of Object.values(built.regions)) g?.dispose();
+        for (const g of Object.values(built.regionEdges)) g?.dispose();
       }
     };
   }, [built, edges]);
@@ -449,6 +526,23 @@ function HeadMesh({ selected, onToggle }: HeadContentProps) {
             selectedColor={tokens.selected}
             glowColor={tokens.glow}
           />
+        );
+      })}
+      {/* Always-visible outline of each selectable region */}
+      {HEAD_REGION_IDS.map((id) => {
+        const eg = built.regionEdges[id];
+        if (!eg) return null;
+        return (
+          <lineSegments key={`edge-${id}`} geometry={eg} renderOrder={3} raycast={() => null}>
+            <lineBasicMaterial
+              color={tokens.lineStrong}
+              transparent
+              opacity={0.9}
+              depthTest
+              polygonOffset
+              polygonOffsetFactor={-3}
+            />
+          </lineSegments>
         );
       })}
     </group>
