@@ -243,7 +243,6 @@ export function buildProceduralHead(profile: HeadProfile): BuiltHead {
 
 /** Merge a list of position+normal geometries into one, non-indexed. */
 function mergeGeometries(geoms: THREE.BufferGeometry[]): THREE.BufferGeometry {
-  // (see below)
   const parts = geoms.map((g) => {
     const c = g.clone();
     for (const k of Object.keys(c.attributes)) {
@@ -268,4 +267,47 @@ function mergeGeometries(geoms: THREE.BufferGeometry[]): THREE.BufferGeometry {
   out.setAttribute("position", new THREE.BufferAttribute(positions, 3));
   out.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
   return out;
+}
+
+/**
+ * Simple Laplacian smoothing on an indexed BufferGeometry: move each vertex
+ * toward the average of its edge-neighbours. Cheap, in-place, and enough to
+ * hide the sphere's tessellation under the sculpted features.
+ */
+function laplacianSmooth(geom: THREE.BufferGeometry, iterations: number, lambda: number) {
+  const index = geom.index;
+  if (!index) return;
+  const pos = geom.attributes.position as THREE.BufferAttribute;
+  const n = pos.count;
+  // Build neighbour adjacency (Set per vertex).
+  const neighbours: Set<number>[] = Array.from({ length: n }, () => new Set());
+  const idx = index.array as ArrayLike<number>;
+  for (let t = 0; t < idx.length; t += 3) {
+    const a = idx[t], b = idx[t + 1], c = idx[t + 2];
+    neighbours[a].add(b); neighbours[a].add(c);
+    neighbours[b].add(a); neighbours[b].add(c);
+    neighbours[c].add(a); neighbours[c].add(b);
+  }
+  const src = new Float32Array(pos.array as ArrayLike<number>);
+  const dst = new Float32Array(src.length);
+  for (let it = 0; it < iterations; it++) {
+    for (let i = 0; i < n; i++) {
+      let sx = 0, sy = 0, sz = 0, count = 0;
+      for (const j of neighbours[i]) {
+        sx += src[j * 3]; sy += src[j * 3 + 1]; sz += src[j * 3 + 2];
+        count++;
+      }
+      if (count === 0) {
+        dst[i * 3] = src[i * 3]; dst[i * 3 + 1] = src[i * 3 + 1]; dst[i * 3 + 2] = src[i * 3 + 2];
+        continue;
+      }
+      const ax = sx / count, ay = sy / count, az = sz / count;
+      dst[i * 3]     = src[i * 3]     + lambda * (ax - src[i * 3]);
+      dst[i * 3 + 1] = src[i * 3 + 1] + lambda * (ay - src[i * 3 + 1]);
+      dst[i * 3 + 2] = src[i * 3 + 2] + lambda * (az - src[i * 3 + 2]);
+    }
+    src.set(dst);
+  }
+  (pos.array as Float32Array).set(src);
+  pos.needsUpdate = true;
 }
