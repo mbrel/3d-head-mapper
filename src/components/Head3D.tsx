@@ -558,23 +558,7 @@ function HeadMesh({ selected, onToggle }: HeadContentProps) {
       {HEAD_REGION_IDS.map((id) => {
         const g = built.regions[id];
         if (!g) return null;
-        // DEBUG: color-code each region so we can see boundaries at a glance.
-        const debugColors: Record<HeadRegionId, string> = {
-          forehead: "#ff5555",
-          left_temple: "#55ff55",
-          right_temple: "#5555ff",
-          left_jaw: "#ffff55",
-          right_jaw: "#ff55ff",
-          left_neck: "#55ffff",
-          right_neck: "#ffaa00",
-          crown: "#aa00ff",
-          back_head: "#00aaff",
-        };
         return (
-          <>
-          <mesh key={id + "-dbg"} geometry={g} raycast={() => null} renderOrder={1}>
-            <meshBasicMaterial color={debugColors[id]} transparent opacity={0.45} depthWrite={false} side={THREE.DoubleSide} polygonOffset polygonOffsetFactor={-2} />
-          </mesh>
           <RegionMesh
             key={id}
             id={id}
@@ -584,7 +568,6 @@ function HeadMesh({ selected, onToggle }: HeadContentProps) {
             selectedColor={tokens.selected}
             glowColor={tokens.glow}
           />
-          </>
         );
       })}
     </group>
