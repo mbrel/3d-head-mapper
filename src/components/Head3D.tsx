@@ -224,8 +224,8 @@ function paintRegions(
   const H         = yTop - yBot;
   const W         = b.xMax;
   const gap       = H * 0.012;
-  // Crown = top of the loaded head model (the face mesh's own top).
-  const yCrownBot = yTop - H * 0.08;
+  // Crown = only the very top cap of the loaded head model.
+  const yCrownBot = yTop - H * 0.05;
   // Head-front anatomy — LeePerrySmith proportions (crown = 0.0, chin ~ 0.72)
   const yHairline = yTop - H * 0.12;
   const yBrow     = yTop - H * 0.28;
@@ -262,14 +262,14 @@ function paintRegions(
     }
 
     // 1. Crown — top cap (upper cranium sphere).
-    if (cy > yCrownBot && nUp > 0.4) {
+    if (cy > yCrownBot && nUp > 0.7) {
       buckets.crown.push(t);
       continue;
     }
 
     // 2. Back of head — rear cranium from crown down to skull base.
     if (
-      cz < -W * 0.02 && nFront < -0.15 &&
+      cz < -W * 0.15 && nFront < -0.3 &&
       cy > yJawTop + gap
     ) {
       buckets.back_head.push(t);
@@ -289,9 +289,10 @@ function paintRegions(
     // 4. Temples — lateral strip from below hairline to top of jaw,
     //    in front of the ears, on the side of the head.
     if (
+      nSide > 0.35 &&
       cy >= yBrow - H * 0.03 && cy <= yHairline &&
       ax >= xTempleIn && ax <= xEarMin &&
-      cz > -W * 0.25
+      cz > -W * 0.05
     ) {
       (isLeft ? buckets.left_temple : buckets.right_temple).push(t);
       continue;
