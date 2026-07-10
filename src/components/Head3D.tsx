@@ -245,109 +245,55 @@ function quadToSurfacePatch(
   quad: RegionQuad,
   surface: THREE.Mesh,
 ): THREE.BufferGeometry | null {
+  const N = 18;
   const [p0, p1, p2, p3] = quad.pts;
   const raycaster = new THREE.Raycaster();
   const invNormal = quad.normal.clone().negate();
   const originOffset = quad.normal.clone().multiplyScalar(3);
   const backOriginOffset = quad.normal.clone().multiplyScalar(-3);
+  const grid: (THREE.Vector3 | null)[] = new Array((N + 1) * (N + 1));
 
-  // Project a uv-space sample onto the mesh surface using two-sided raycast.
-  const projectUV = (u: number, v: number): THREE.Vector3 | null => {
-    const left = new THREE.Vector3().lerpVectors(p0, p3, v);
+  for (let j = 0; j <= N; j++) {
+    const v = j / N;
+    const left  = new THREE.Vector3().lerpVectors(p0, p3, v);
     const right = new THREE.Vector3().lerpVectors(p1, p2, v);
-    const planar = new THREE.Vector3().lerpVectors(left, right, u);
-    raycaster.set(planar.clone().add(originOffset), invNormal);
-    const hitsFront = raycaster.intersectObject(surface, false);
-    raycaster.set(planar.clone().add(backOriginOffset), quad.normal);
-    const hitsBack = raycaster.intersectObject(surface, false);
-    const pickFront = hitsFront.find((h) => !h.face || h.face.normal.dot(quad.normal) > 0);
-    const pickBack  = hitsBack.find((h)  => !h.face || h.face.normal.dot(quad.normal) > 0);
-    let chosen: THREE.Intersection | null = null;
-    if (pickFront && pickBack) {
-      chosen = pickFront.distance <= pickBack.distance ? pickFront : pickBack;
-    } else {
-      chosen = pickFront ?? pickBack ?? null;
+    for (let i = 0; i <= N; i++) {
+      const u = i / N;
+      const planar = new THREE.Vector3().lerpVectors(left, right, u);
+      // Two-sided raycast: pick nearest hit facing the ray origin so we
+      // never tunnel through to the far side of the head mesh.
+      raycaster.set(planar.clone().add(originOffset), invNormal);
+      const hitsFront = raycaster.intersectObject(surface, false);
+      raycaster.set(planar.clone().add(backOriginOffset), quad.normal);
+      const hitsBack = raycaster.intersectObject(surface, false);
+      const pickFront = hitsFront.find((h) => !h.face || h.face.normal.dot(quad.normal) > 0);
+      const pickBack  = hitsBack.find((h)  => !h.face || h.face.normal.dot(quad.normal) > 0);
+      let chosen: THREE.Intersection | null = null;
+      if (pickFront && pickBack) {
+        chosen = pickFront.distance <= pickBack.distance ? pickFront : pickBack;
+      } else {
+        chosen = pickFront ?? pickBack ?? null;
+      }
+      if (!chosen) {
+        grid[j * (N + 1) + i] = null;
+        continue;
+      }
+      const point = chosen.point.clone();
+      if (chosen.face) point.addScaledVector(chosen.face.normal, 0.006);
+      else point.addScaledVector(quad.normal, 0.006);
+      grid[j * (N + 1) + i] = point;
     }
-    if (!chosen) return null;
-    const point = chosen.point.clone();
-    if (chosen.face) point.addScaledVector(chosen.face.normal, 0.006);
-    else point.addScaledVector(quad.normal, 0.006);
-    return point;
-  };
-
-  // Rounded-rect outline in uv space: 4 straight edges + 4 smooth corner arcs.
-  // Straight edges keep their two endpoints only (perfectly straight); each
-  // corner is sampled with K arc segments.
-  const r = 0.12;
-  const K = 6;
-  const outlineUV: Array<[number, number]> = [];
-  outlineUV.push([r, 0]);
-  outlineUV.push([1 - r, 0]);
-  for (let k = 1; k <= K; k++) {
-    const a = -Math.PI / 2 + (k / K) * (Math.PI / 2);
-    outlineUV.push([1 - r + r * Math.cos(a), r + r * Math.sin(a)]);
-  }
-  outlineUV.push([1, 1 - r]);
-  for (let k = 1; k <= K; k++) {
-    const a = (k / K) * (Math.PI / 2);
-    outlineUV.push([1 - r + r * Math.cos(a), 1 - r + r * Math.sin(a)]);
-  }
-  outlineUV.push([r, 1]);
-  for (let k = 1; k <= K; k++) {
-    const a = Math.PI / 2 + (k / K) * (Math.PI / 2);
-    outlineUV.push([r + r * Math.cos(a), 1 - r + r * Math.sin(a)]);
-  }
-  outlineUV.push([0, r]);
-  for (let k = 1; k < K; k++) {
-    // stop one short — last arc point equals the starting [r,0]
-    const a = Math.PI + (k / K) * (Math.PI / 2);
-    outlineUV.push([r + r * Math.cos(a), r + r * Math.sin(a)]);
-  }
-  const M = outlineUV.length;
-
-  // Build concentric rings shrinking the outline toward the centre so the
-  // mesh still follows surface curvature. Ring 0 = centre point; ring R =
-  // outline itself. All non-outline rings are similarly-shaped rounded
-  // rectangles, so straight edges stay straight and corners stay arcs.
-  const R = 3;
-  const centerPt = projectUV(0.5, 0.5);
-  const rings: Array<Array<THREE.Vector3 | null>> = [];
-  rings.push(new Array(M).fill(centerPt));
-  for (let ri = 1; ri <= R; ri++) {
-    const t = ri / R;
-    const row: Array<THREE.Vector3 | null> = new Array(M);
-    for (let m = 0; m < M; m++) {
-      const [ou, ov] = outlineUV[m];
-      const u = 0.5 + t * (ou - 0.5);
-      const v = 0.5 + t * (ov - 0.5);
-      row[m] = projectUV(u, v);
-    }
-    rings.push(row);
   }
 
   const positions: number[] = [];
-  const pushTri = (
-    a: THREE.Vector3 | null,
-    b: THREE.Vector3 | null,
-    c: THREE.Vector3 | null,
-  ) => {
-    if (!a || !b || !c) return;
-    positions.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
-  };
-  for (let ri = 0; ri < R; ri++) {
-    for (let m = 0; m < M; m++) {
-      const mn = (m + 1) % M;
-      const a = rings[ri][m];
-      const b = rings[ri][mn];
-      const cc = rings[ri + 1][m];
-      const d = rings[ri + 1][mn];
-      if (ri === 0) {
-        // innermost ring collapses to the centre; emit one triangle per span
-        pushTri(a, d, cc);
-      } else {
-        pushTri(a, b, d);
-        pushTri(a, d, cc);
-      }
+  for (let j = 0; j < N; j++) {
+    for (let i = 0; i < N; i++) {
+      const a = grid[j * (N + 1) + i];
+      const b = grid[j * (N + 1) + i + 1];
+      const c = grid[(j + 1) * (N + 1) + i];
+      const d = grid[(j + 1) * (N + 1) + i + 1];
+      if (a && b && d) positions.push(a.x, a.y, a.z, b.x, b.y, b.z, d.x, d.y, d.z);
+      if (a && d && c) positions.push(a.x, a.y, a.z, d.x, d.y, d.z, c.x, c.y, c.z);
     }
   }
 
