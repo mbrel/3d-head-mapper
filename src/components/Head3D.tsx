@@ -369,7 +369,7 @@ function useHeadGeometry(): BuiltHead | null {
 
 type RegionMeshProps = {
   id: HeadRegionId;
-  geometry: THREE.BufferGeometry;
+  geom: RegionGeom;
   selected: boolean;
   onToggle: (id: HeadRegionId) => void;
   selectedColor: THREE.Color;
@@ -377,16 +377,10 @@ type RegionMeshProps = {
   lineColor: THREE.Color;
 };
 
-function RegionMesh({ id, geometry, selected, onToggle, selectedColor, glowColor, lineColor }: RegionMeshProps) {
+function RegionMesh({ id, geom, selected, onToggle, selectedColor, glowColor, lineColor }: RegionMeshProps) {
   const matRef = useRef<THREE.MeshBasicMaterial>(null);
   const lineMatRef = useRef<THREE.LineBasicMaterial>(null);
   const [hovered, setHovered] = useState(false);
-
-  const outline = useMemo(
-    () => new THREE.EdgesGeometry(geometry, 30),
-    [geometry],
-  );
-  useEffect(() => () => outline.dispose(), [outline]);
 
   useFrame(({ clock }) => {
     const t = clock.getElapsedTime();
@@ -414,7 +408,7 @@ function RegionMesh({ id, geometry, selected, onToggle, selectedColor, glowColor
   return (
     <group>
       <mesh
-        geometry={geometry}
+        geometry={geom.mesh}
         onPointerOver={(e: ThreeEvent<PointerEvent>) => {
           e.stopPropagation();
           setHovered(true);
@@ -439,7 +433,7 @@ function RegionMesh({ id, geometry, selected, onToggle, selectedColor, glowColor
           polygonOffsetFactor={-2}
         />
       </mesh>
-      <lineSegments geometry={outline} renderOrder={3} raycast={() => null}>
+      <lineSegments geometry={geom.outline} renderOrder={3} raycast={() => null}>
         <lineBasicMaterial
           ref={lineMatRef}
           transparent
@@ -471,7 +465,10 @@ function HeadMesh({ selected, onToggle }: HeadContentProps) {
       edges?.dispose();
       if (built) {
         built.full.dispose();
-        for (const g of Object.values(built.regions)) g?.dispose();
+        for (const g of Object.values(built.regions)) {
+          g?.mesh.dispose();
+          g?.outline.dispose();
+        }
       }
     };
   }, [built, edges]);
@@ -498,7 +495,7 @@ function HeadMesh({ selected, onToggle }: HeadContentProps) {
           <RegionMesh
             key={id}
             id={id}
-            geometry={g}
+            geom={g}
             selected={selectedSet.has(id)}
             onToggle={onToggle}
             selectedColor={tokens.selected}
