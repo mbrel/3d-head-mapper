@@ -304,7 +304,40 @@ function paintRegions(
 /* ---------- React components ---------- */
 
 function useHeadGeometry(): BuiltHead | null {
-  return useMemo(() => buildHead(), []);
+  const gltf = useLoader(GLTFLoader, headUrl);
+  return useMemo(() => {
+    // Collect all mesh geometries in the loaded scene, baking world transforms.
+    const geoms: THREE.BufferGeometry[] = [];
+    gltf.scene.updateMatrixWorld(true);
+    gltf.scene.traverse((obj) => {
+      const m = obj as THREE.Mesh;
+      if ((m as THREE.Mesh).isMesh && m.geometry) {
+        const g = m.geometry.clone();
+        // Keep only position; morph targets / uv / skin data confuse the merge.
+        for (const k of Object.keys(g.attributes)) {
+          if (k !== "position") g.deleteAttribute(k);
+        }
+        if (g.index) g.deleteAttribute("normal");
+        g.applyMatrix4(m.matrixWorld);
+        geoms.push(g.toNonIndexed());
+      }
+    });
+    if (geoms.length === 0) return null;
+    // Merge just positions, then recompute normals.
+    let total = 0;
+    for (const g of geoms) total += g.attributes.position.count;
+    const positions = new Float32Array(total * 3);
+    let off = 0;
+    for (const g of geoms) {
+      const arr = g.attributes.position.array as ArrayLike<number>;
+      for (let i = 0; i < arr.length; i++) positions[off * 3 + i] = arr[i];
+      off += g.attributes.position.count;
+    }
+    const face = new THREE.BufferGeometry();
+    face.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+    face.computeVertexNormals();
+    return buildHead(face);
+  }, [gltf]);
 }
 
 type RegionMeshProps = {
