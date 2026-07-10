@@ -77,64 +77,10 @@ function buildHead(faceRaw: THREE.BufferGeometry): BuiltHead {
   const zFront = nb.max.z;
   const zBack = nb.min.z;
 
-  /* ---------- 2. cranium: ellipsoidal cap behind the face ---------- */
-  // Head radii — width, height, depth (front-to-back). Depth is large so the
-  // occiput is well behind the face plane, matching a real skull profile.
-  // Cranium sits BEHIND the face plane so the face mesh remains visible from the front.
-  const rx = xMax * 1.02;
-  const ryTop = yTop * 1.05;
-  const ryBot = Math.abs(yJaw) * 0.7;
-  const rzFront = xMax * 0.08;                    // barely pokes in front of ear line
-  const rzBack = Math.abs(zBack) + xMax * 1.15;   // deep occiput
-
-  const cranium = new THREE.SphereGeometry(1, 40, 28);
-  // shift the sphere origin backward, then non-uniformly scale
-  const cranShift = -xMax * 0.35;
-  // Convert to non-uniform ellipsoid with different +Z / -Z radii by editing positions.
-  {
-    const pos = cranium.attributes.position;
-    for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i);
-      const y = pos.getY(i);
-      const z = pos.getZ(i);
-      const ry = y >= 0 ? ryTop : ryBot;
-      const rz = z >= 0 ? rzFront : rzBack;
-      pos.setXYZ(i, x * rx, y * ry, z * rz + cranShift);
-    }
-    pos.needsUpdate = true;
-  }
-  cranium.computeVertexNormals();
-
-  /* ---------- 3. ears: small flattened ellipsoids on the sides ---------- */
-  const buildEar = (side: 1 | -1) => {
-    const ear = new THREE.SphereGeometry(1, 16, 12);
-    const yEar = (yBrow + yJaw) / 2 + (yTop - yBot) * 0.04;
-    const zEar = -xMax * 0.15; // ears sit slightly behind the face plane
-    const earPos = ear.attributes.position;
-    for (let i = 0; i < earPos.count; i++) {
-      const x = earPos.getX(i);
-      const y = earPos.getY(i);
-      const z = earPos.getZ(i);
-      // flat against skull, small oval, tucked back
-      earPos.setXYZ(i, x * 0.035, y * 0.11, z * 0.075);
-    }
-    earPos.needsUpdate = true;
-    ear.translate(side * xMax * 0.92, yEar, zEar);
-    ear.computeVertexNormals();
-    return ear;
-  };
-  const earL = buildEar(1);
-  const earR = buildEar(-1);
-
-  /* ---------- 4. neck: tapered cylinder below the jaw ---------- */
-  const neckR = xMax * 0.5;
-  const neckH = (yTop - yBot) * 0.35;
-  const neckTopY = yChin + 0.02;
-  const neck = new THREE.CylinderGeometry(neckR * 0.9, neckR * 1.05, neckH, 28, 2, true);
-  neck.translate(0, neckTopY - neckH / 2, -xMax * 0.1);
-
-  /* ---------- 5. merge everything into one geometry ---------- */
-  const parts = [face, cranium, earL, earR, neck].map((g) => {
+  /* ---------- 2. use the loaded model as-is (it already contains the
+     full head, ears, neck and shoulders). We do NOT add procedural
+     geometry on top — that produced a halo/helmet effect. ---------- */
+  const parts = [face].map((g) => {
     const cloned = g.clone();
     // Ensure they all have the same attributes: position + normal only
     const keep = ["position", "normal"];
@@ -216,22 +162,21 @@ function paintRegions(
   const H         = yTop - yBot;
   const W         = b.xMax;
   const gap       = H * 0.012;
-  // Cranium (above yTop → crown)
-  const yCrownBot = yTop + H * 0.10;
-  // Head-front anatomy — LeePerrySmith proportions (crown = 0.0, chin ~ 0.72)
-  const yHairline = yTop - H * 0.10;
-  const yBrow     = yTop - H * 0.22;
-  const yJawTop   = yTop - H * 0.50;
-  const yChin     = yTop - H * 0.70;
-  // Neck (below yBot → cylinder)
-  const yNeckTop  = yBot - H * 0.02;
-  const yNeckBot  = yBot - H * 0.35;
-  const xForeheadMax = W * 0.40;
-  const xTempleIn = W * 0.42;
-  const xEarMin   = W * 0.75;
+  // The loaded model is a full bust: head + neck + shoulders. Anatomy is
+  // measured as fractions of the full model height H, then anchored to yTop.
+  const yCrownBot = yTop - H * 0.06;   // top cap of the loaded head
+  const yHairline = yTop - H * 0.12;
+  const yBrow     = yTop - H * 0.24;   // eyebrows
+  const yJawTop   = yTop - H * 0.38;   // cheekbones / top of jaw
+  const yChin     = yTop - H * 0.55;   // bottom of chin
+  const yNeckTop  = yTop - H * 0.55;   // below chin
+  const yNeckBot  = yTop - H * 0.78;   // where the neck meets the shoulders
+  const xForeheadMax = W * 0.30;
+  const xTempleIn = W * 0.28;
+  const xEarMin   = W * 0.68;
   const xEarMax   = W * 0.99;
-  const yEarLo    = yTop - H * 0.48;
-  const yEarHi    = yTop - H * 0.28;
+  const yEarLo    = yTop - H * 0.42;
+  const yEarHi    = yTop - H * 0.24;
 
   for (let t = 0; t < triCount; t++) {
     const i0 = t * 9;
@@ -254,14 +199,14 @@ function paintRegions(
     }
 
     // 1. Crown — top cap (upper cranium sphere).
-    if (cy > yCrownBot + gap && nUp > 0.5) {
+    if (cy > yCrownBot && nUp > 0.7) {
       buckets.crown.push(t);
       continue;
     }
 
     // 2. Back of head — rear cranium from crown down to skull base.
     if (
-      cz < -W * 0.02 && nFront < -0.15 &&
+      cz < -W * 0.05 && nFront < -0.15 &&
       cy > yJawTop + gap
     ) {
       buckets.back_head.push(t);
@@ -281,10 +226,10 @@ function paintRegions(
     // 4. Temples — lateral strip from below hairline to top of jaw,
     //    in front of the ears, on the side of the head.
     if (
-      nSide > 0.4 &&
-      cy >= yBrow + gap && cy <= yHairline - gap &&
-      ax >= xTempleIn && ax <= xEarMin - gap &&
-      cz > -W * 0.15
+      nSide > 0.5 &&
+      cy >= yBrow - H * 0.02 && cy <= yHairline &&
+      ax >= xTempleIn && ax <= xEarMin &&
+      cz >= -W * 0.05 && cz <= W * 0.4
     ) {
       (isLeft ? buckets.left_temple : buckets.right_temple).push(t);
       continue;
@@ -293,19 +238,20 @@ function paintRegions(
     // 5. Jaw — lower-lateral face (cheek + jawbone), face-forward only,
     //    excluding lips/chin centre and staying above the chin.
     if (
-      nFront > 0.3 &&
+      nFront > 0.25 &&
       cy >= yChin + gap && cy <= yJawTop - gap &&
-      ax >= W * 0.15 && ax <= W * 0.6 &&
+      ax >= W * 0.14 && ax <= W * 0.55 &&
       cz > -W * 0.05
     ) {
       (isLeft ? buckets.left_jaw : buckets.right_jaw).push(t);
       continue;
     }
 
-    // 6. Neck — front/side of the neck cylinder below the face.
+    // 6. Neck — front/side of the neck below the chin, above the shoulders.
     if (
       cy <= yNeckTop && cy >= yNeckBot &&
-      nUp > -0.3 && ax > W * 0.05 && cz > -W * 0.25
+      ax > W * 0.03 && ax < W * 0.35 &&
+      cz > -W * 0.15
     ) {
       (isLeft ? buckets.left_neck : buckets.right_neck).push(t);
       continue;
