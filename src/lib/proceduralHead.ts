@@ -243,6 +243,7 @@ export function buildProceduralHead(profile: HeadProfile): BuiltHead {
 
 /** Merge a list of position+normal geometries into one, non-indexed. */
 function mergeGeometries(geoms: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  // (see below)
   const parts = geoms.map((g) => {
     const c = g.clone();
     for (const k of Object.keys(c.attributes)) {
