@@ -226,7 +226,7 @@ function paintRegions(
   const gap       = H * 0.012;
   // The loaded model is a full bust: head + neck + shoulders. Anatomy is
   // measured as fractions of the full model height H, then anchored to yTop.
-  const yCrownBot = yTop - H * 0.05;   // very top cap only
+  const yCrownBot = yTop + H * 0.00;   // strictly above the face mesh top
   const yHairline = yTop - H * 0.12;
   const yBrow     = yTop - H * 0.24;   // eyebrows
   const yJawTop   = yTop - H * 0.38;   // cheekbones / top of jaw
@@ -268,7 +268,7 @@ function paintRegions(
 
     // 2. Back of head — rear cranium from crown down to skull base.
     if (
-      cz < -W * 0.15 && nFront < -0.3 &&
+      cz < -W * 0.05 && nFront < -0.15 &&
       cy > yJawTop + gap
     ) {
       buckets.back_head.push(t);
