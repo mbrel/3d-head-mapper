@@ -3,6 +3,7 @@ import { Canvas, useFrame, useLoader, type ThreeEvent } from "@react-three/fiber
 import { OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { DecalGeometry } from "three/examples/jsm/geometries/DecalGeometry.js";
 import headUrl from "@/assets/head.glb?url";
 import { HEAD_REGION_IDS, type HeadRegionId } from "@/lib/headRegions";
 
@@ -43,14 +44,22 @@ function useTokens() {
 /* ---------- build the full head geometry ---------- */
 
 type BuiltHead = {
-  full: THREE.BufferGeometry;                       // whole head+neck for base + edges
-  regions: Record<HeadRegionId, RegionGeom | null>;
-  bounds: { yTop: number; yBot: number; yBrow: number; yJaw: number; yChin: number; xMax: number };
+  full: THREE.BufferGeometry;                        // whole head+neck for base + edges
+  surface: THREE.Mesh;                               // mesh used as decal target
+  regions: Record<HeadRegionId, RegionDecal | null>;
+  bounds: { yTop: number; yBot: number; xMax: number };
 };
 
-type RegionGeom = {
-  mesh: THREE.BufferGeometry;
-  outline: THREE.BufferGeometry;
+/**
+ * A region rendered as two surface-projected decals: one for the outline
+ * (always visible, thin), one for the fill (visible only on hover/selected).
+ * Both share the same 2D contour so the visible shape and the hit area match.
+ */
+type RegionDecal = {
+  outlineGeom: THREE.BufferGeometry;
+  fillGeom: THREE.BufferGeometry;
+  outlineTex: THREE.CanvasTexture;
+  fillTex: THREE.CanvasTexture;
 };
 
 /**
@@ -73,259 +82,308 @@ function buildHead(faceRaw: THREE.BufferGeometry): BuiltHead {
 
   const yTop = nb.max.y;
   const yBot = nb.min.y;
-  const H = yTop - yBot;
   const xMax = Math.max(Math.abs(nb.min.x), Math.abs(nb.max.x));
-  const yJaw = yTop - H * 0.78;
-  const yChin = yTop - H * 0.90;
-  const yBrow = yTop - H * 0.40;
-  const zFront = nb.max.z;
-  const zBack = nb.min.z;
 
-  /* ---------- 2. use the loaded model as-is (it already contains the
-     full head, ears, neck and shoulders). We do NOT add procedural
-     geometry on top — that produced a halo/helmet effect. ---------- */
-  const parts = [face].map((g) => {
-    const cloned = g.clone();
-    // Ensure they all have the same attributes: position + normal only
-    const keep = ["position", "normal"];
-    for (const k of Object.keys(cloned.attributes)) {
-      if (!keep.includes(k)) cloned.deleteAttribute(k);
-    }
-    if (!cloned.attributes.normal) cloned.computeVertexNormals();
-    return cloned.toNonIndexed(); // simplifies merging
-  });
-
-  const full = mergePositions(parts);
+  const full = face.toNonIndexed();
   full.computeVertexNormals();
 
-  /* ---------- 6. build clean polygonal region patches ---------- */
-  const surfaceMesh = new THREE.Mesh(full);
-  const regions = buildRegionPatches(surfaceMesh, { yTop, yBot, xMax, zFront, zBack });
+  // The Mesh wrapper is only used as a raycast target (for both anchor
+  // discovery and DecalGeometry). It never gets added to the scene here.
+  const surface = new THREE.Mesh(full);
+  surface.updateMatrixWorld(true);
 
-  return {
-    full,
-    regions,
-    bounds: { yTop, yBot, yBrow, yJaw, yChin, xMax },
-  };
+  const regions = buildRegionDecals(surface, { yTop, yBot, xMax });
+
+  return { full, surface, regions, bounds: { yTop, yBot, xMax } };
 }
 
-/** Merge a set of non-indexed geometries that only have position + normal. */
-function mergePositions(geoms: THREE.BufferGeometry[]): THREE.BufferGeometry {
-  let totalPos = 0;
-  for (const g of geoms) totalPos += g.attributes.position.count;
-  const positions = new Float32Array(totalPos * 3);
-  const normals = new Float32Array(totalPos * 3);
-  let offset = 0;
-  for (const g of geoms) {
-    const p = g.attributes.position.array as ArrayLike<number>;
-    const n = g.attributes.normal.array as ArrayLike<number>;
-    for (let i = 0; i < p.length; i++) positions[offset * 3 + i] = p[i];
-    for (let i = 0; i < n.length; i++) normals[offset * 3 + i] = n[i];
-    offset += g.attributes.position.count;
+/* ---------- region decals ---------- */
+
+/**
+ * A region definition. The 2D `contour` (in normalized [-1, 1] space) is the
+ * intentional shape of the region — completely independent of the head mesh
+ * triangulation. It gets rasterized to a canvas alpha mask and projected onto
+ * the head via THREE.DecalGeometry.
+ */
+type RegionDef = {
+  id: HeadRegionId;
+  /** World-space point the projector aims at (roughly on/near the surface). */
+  anchor: THREE.Vector3;
+  /** Direction the projector looks along (into the surface). */
+  direction: THREE.Vector3;
+  /** In-plane "up" for the decal (defines rotation of the contour). */
+  up: THREE.Vector3;
+  /** World-space width, height and depth of the projector box. */
+  size: THREE.Vector3;
+  /** Closed polygon in normalized [-1, 1] × [-1, 1] space. */
+  contour: THREE.Vector2[];
+};
+
+function roundedRect(w: number, h: number, r: number, n = 10): THREE.Vector2[] {
+  // Returns a rounded rectangle polygon centred at origin, half-extents (w, h).
+  const pts: THREE.Vector2[] = [];
+  const corners: Array<[number, number, number]> = [
+    [ w - r,  h - r, 0],           // top-right, angle 0 -> PI/2
+    [-w + r,  h - r, Math.PI / 2], // top-left
+    [-w + r, -h + r, Math.PI],     // bot-left
+    [ w - r, -h + r, Math.PI * 1.5], // bot-right
+  ];
+  for (const [cx, cy, a0] of corners) {
+    for (let i = 0; i <= n; i++) {
+      const a = a0 + (Math.PI / 2) * (i / n);
+      pts.push(new THREE.Vector2(cx + Math.cos(a) * r, cy + Math.sin(a) * r));
+    }
   }
-  const out = new THREE.BufferGeometry();
-  out.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-  out.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
-  return out;
+  return pts;
+}
+
+function trapezoid(topW: number, botW: number, h: number, r = 0.08): THREE.Vector2[] {
+  // Rounded trapezoid centred at origin, height 2h.
+  const pts: THREE.Vector2[] = [];
+  const n = 5;
+  // top edge (right to left)
+  pts.push(new THREE.Vector2( topW - r,  h));
+  pts.push(new THREE.Vector2(-topW + r,  h));
+  // top-left corner
+  for (let i = 1; i <= n; i++) {
+    const t = i / (n + 1);
+    const a = Math.PI / 2 + t * Math.PI / 2;
+    pts.push(new THREE.Vector2(-topW + r + Math.cos(a) * r * 1.4, h - r + Math.sin(a) * r));
+  }
+  // left slope
+  pts.push(new THREE.Vector2(-botW + r, -h + r));
+  // bottom-left corner
+  for (let i = 1; i <= n; i++) {
+    const t = i / (n + 1);
+    const a = Math.PI + t * Math.PI / 2;
+    pts.push(new THREE.Vector2(-botW + r + Math.cos(a) * r, -h + r + Math.sin(a) * r));
+  }
+  pts.push(new THREE.Vector2( botW - r, -h));
+  // bottom-right corner
+  for (let i = 1; i <= n; i++) {
+    const t = i / (n + 1);
+    const a = -Math.PI / 2 + t * Math.PI / 2;
+    pts.push(new THREE.Vector2( botW - r + Math.cos(a) * r, -h + r + Math.sin(a) * r));
+  }
+  // right slope
+  pts.push(new THREE.Vector2( topW - r, h - r));
+  // top-right corner
+  for (let i = 1; i <= n; i++) {
+    const t = i / (n + 1);
+    const a = 0 + t * Math.PI / 2;
+    pts.push(new THREE.Vector2( topW - r + Math.cos(a) * r * 1.4, h - r + Math.sin(a) * r));
+  }
+  return pts;
+}
+
+function ellipse(w: number, h: number, n = 40): THREE.Vector2[] {
+  const pts: THREE.Vector2[] = [];
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2;
+    pts.push(new THREE.Vector2(Math.cos(a) * w, Math.sin(a) * h));
+  }
+  return pts;
 }
 
 /**
- * Define each region as a clean quad in an anatomically natural projection
- * plane (front, side, top or back), then project onto the actual head
- * surface as a subdivided grid. The four quad corners define intentional
- * straight or diagonal boundaries — no sawteeth, no spikes from the mesh.
+ * Find where a ray from `from` toward `toward` first hits the head surface,
+ * pushed slightly outward along the face normal. Falls back to the target
+ * point if the ray misses (should not happen for well-placed projectors).
  */
-type RegionQuad = {
-  id: HeadRegionId;
-  pts: [THREE.Vector3, THREE.Vector3, THREE.Vector3, THREE.Vector3];
-  normal: THREE.Vector3;
-};
-
-function buildRegionPatches(
+function anchorOnSurface(
   surface: THREE.Mesh,
-  b: { yTop: number; yBot: number; xMax: number; zFront: number; zBack: number },
-): Record<HeadRegionId, RegionGeom | null> {
-  const yTop = b.yTop;
-  const H = yTop - b.yBot;
+  from: THREE.Vector3,
+  toward: THREE.Vector3,
+): THREE.Vector3 {
+  const dir = new THREE.Vector3().subVectors(toward, from).normalize();
+  const rc = new THREE.Raycaster(from, dir, 0, 20);
+  const hits = rc.intersectObject(surface, false);
+  if (hits.length > 0) return hits[0].point.clone();
+  return toward.clone();
+}
+
+function buildRegionDecals(
+  surface: THREE.Mesh,
+  b: { yTop: number; yBot: number; xMax: number },
+): Record<HeadRegionId, RegionDecal | null> {
+  const H = b.yTop - b.yBot;
   const W = b.xMax;
-
-  const yCrownBot = yTop - H * 0.06;
-  const yHairline = yTop - H * 0.12;
-  const yBrow     = yTop - H * 0.24;
-  const yJawTop   = yTop - H * 0.38;
-  const yChin     = yTop - H * 0.55;
-  const yNeckTop  = yTop - H * 0.55;
-  const yNeckBot  = yTop - H * 0.68;
-
-  const zFrontPlane = W * 1.2;
-  const zBackPlane  = -W * 1.2;
-  const yAbove = yTop + H * 0.10;
+  const Y = (t: number) => b.yTop - H * t; // 0 = top, 1 = bottom
   const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 
-  const quads: RegionQuad[] = [
+  // Each entry: aim ray from `from` -> `toward`, use `direction` as the
+  // projector -Z, `up` as the projector Y. Size is world-space box extents.
+  const defs: Array<{
+    id: HeadRegionId;
+    from: THREE.Vector3;
+    toward: THREE.Vector3;
+    direction: THREE.Vector3;
+    up: THREE.Vector3;
+    size: THREE.Vector3;
+    contour: THREE.Vector2[];
+  }> = [
     {
       id: "forehead",
-      pts: [
-        V(-W * 0.28, yBrow,     zFrontPlane),
-        V( W * 0.28, yBrow,     zFrontPlane),
-        V( W * 0.28, yHairline, zFrontPlane),
-        V(-W * 0.28, yHairline, zFrontPlane),
-      ],
-      normal: V(0, 0, 1),
+      from:    V(0, Y(0.20), W * 4),
+      toward:  V(0, Y(0.20), 0),
+      direction: V(0, 0, -1),
+      up:        V(0, 1, 0),
+      size:      V(W * 1.1, H * 0.20, W * 2),
+      contour:   roundedRect(0.85, 0.7, 0.25),
     },
     {
       id: "crown",
-      pts: [
-        V(-W * 0.22, yAbove,  W * 0.22),
-        V( W * 0.22, yAbove,  W * 0.22),
-        V( W * 0.22, yAbove, -W * 0.22),
-        V(-W * 0.22, yAbove, -W * 0.22),
-      ],
-      normal: V(0, 1, 0),
+      from:    V(0, W * 6, 0),
+      toward:  V(0, b.yTop - H * 0.02, 0),
+      direction: V(0, -1, 0),
+      up:        V(0, 0, -1),
+      size:      V(W * 1.0, W * 1.0, W * 2),
+      contour:   ellipse(0.85, 0.8),
     },
     {
       id: "back_head",
-      pts: [
-        V( W * 0.26, yJawTop   + H * 0.02, -W * 0.6),
-        V(-W * 0.26, yJawTop   + H * 0.02, -W * 0.6),
-        V(-W * 0.26, yCrownBot - H * 0.02, -W * 0.6),
-        V( W * 0.26, yCrownBot - H * 0.02, -W * 0.6),
-      ],
-      normal: V(0, 0, -1),
+      from:    V(0, Y(0.28), -W * 4),
+      toward:  V(0, Y(0.28), 0),
+      direction: V(0, 0, 1),
+      up:        V(0, 1, 0),
+      size:      V(W * 1.3, H * 0.42, W * 2),
+      contour:   roundedRect(0.85, 0.85, 0.35),
     },
   ];
 
   for (const side of [1, -1] as const) {
-    quads.push({
+    defs.push({
       id: side === 1 ? "left_temple" : "right_temple",
-      pts: [
-        V(side * W * 0.85, yBrow,     -W * 0.05),
-        V(side * W * 0.85, yBrow,      W * 0.30),
-        V(side * W * 0.85, yHairline,  W * 0.22),
-        V(side * W * 0.85, yHairline, -W * 0.10),
-      ],
-      normal: V(side, 0, 0),
+      from:    V(side * W * 4, Y(0.30), W * 0.1),
+      toward:  V(0,             Y(0.30), W * 0.1),
+      direction: V(-side, 0, 0),
+      up:        V(0, 1, 0),
+      size:      V(W * 0.9, H * 0.18, W * 2),
+      contour:   ellipse(0.75, 0.85),
     });
   }
 
   for (const side of [1, -1] as const) {
-    quads.push({
+    defs.push({
       id: side === 1 ? "left_jaw" : "right_jaw",
-      pts: [
-        V(side * W * 0.22, yJawTop, zFrontPlane),
-        V(side * W * 0.62, yJawTop, zFrontPlane),
-        V(side * W * 0.50, yChin,   zFrontPlane),
-        V(side * W * 0.28, yChin,   zFrontPlane),
-      ],
-      normal: V(side * 0.35, 0, 1).normalize(),
+      from:    V(side * W * 2.2, Y(0.50), W * 3),
+      toward:  V(side * W * 0.45, Y(0.50), 0),
+      direction: new THREE.Vector3(-side * 0.7, 0, -1).normalize(),
+      up:        V(0, 1, 0),
+      size:      V(W * 0.85, H * 0.28, W * 2),
+      contour:   trapezoid(side === 1 ? 0.85 : 0.85, side === 1 ? 0.55 : 0.55, 0.85, 0.15),
     });
   }
 
   for (const side of [1, -1] as const) {
-    const xInner = side * W * 0.06;
-    const xOuter = side * W * 0.22;
-    quads.push({
+    defs.push({
       id: side === 1 ? "left_neck" : "right_neck",
-      pts: [
-        V(side === 1 ? xInner : xOuter, yNeckBot, zFrontPlane),
-        V(side === 1 ? xOuter : xInner, yNeckBot, zFrontPlane),
-        V(side === 1 ? xOuter : xInner, yNeckTop, zFrontPlane),
-        V(side === 1 ? xInner : xOuter, yNeckTop, zFrontPlane),
-      ],
-      normal: V(side * 0.35, 0, 1).normalize(),
+      from:    V(side * W * 1.2, Y(0.78), W * 3),
+      toward:  V(side * W * 0.20, Y(0.78), 0),
+      direction: new THREE.Vector3(-side * 0.35, 0, -1).normalize(),
+      up:        V(0, 1, 0),
+      size:      V(W * 0.55, H * 0.28, W * 2),
+      contour:   roundedRect(0.85, 0.85, 0.15),
     });
   }
 
-  const out: Record<HeadRegionId, RegionGeom | null> = {
-    forehead: null, left_temple: null, right_temple: null, left_jaw: null,
-    right_jaw: null, left_neck: null, right_neck: null, crown: null, back_head: null,
+  const out: Record<HeadRegionId, RegionDecal | null> = {
+    forehead: null, left_temple: null, right_temple: null,
+    left_jaw: null, right_jaw: null, left_neck: null, right_neck: null,
+    crown: null, back_head: null,
   };
-  for (const q of quads) {
-    out[q.id] = quadToSurfacePatch(q, surface);
+
+  for (const def of defs) {
+    const anchor = anchorOnSurface(surface, def.from, def.toward);
+    out[def.id] = makeDecal(surface, {
+      id: def.id,
+      anchor,
+      direction: def.direction.clone().normalize(),
+      up: def.up.clone().normalize(),
+      size: def.size,
+      contour: def.contour,
+    });
   }
   return out;
 }
 
-function quadToSurfacePatch(
-  quad: RegionQuad,
+function orientationEuler(direction: THREE.Vector3, up: THREE.Vector3): THREE.Euler {
+  // Build a basis where local -Z looks along `direction` (i.e. local +Z is
+  // -direction, matching Three's camera-style lookAt convention that
+  // DecalGeometry expects).
+  const zAxis = direction.clone().negate().normalize();
+  const xAxis = new THREE.Vector3().crossVectors(up, zAxis).normalize();
+  const yAxis = new THREE.Vector3().crossVectors(zAxis, xAxis).normalize();
+  const m = new THREE.Matrix4().makeBasis(xAxis, yAxis, zAxis);
+  return new THREE.Euler().setFromRotationMatrix(m);
+}
+
+function makeDecal(
   surface: THREE.Mesh,
-): RegionGeom | null {
-  const N = 18;
-  const [p0, p1, p2, p3] = quad.pts;
-  const raycaster = new THREE.Raycaster();
-  const invNormal = quad.normal.clone().negate();
-  const originOffset = quad.normal.clone().multiplyScalar(3);
-  const backOriginOffset = quad.normal.clone().multiplyScalar(-3);
-  const grid: (THREE.Vector3 | null)[] = new Array((N + 1) * (N + 1));
+  def: RegionDef,
+): RegionDecal | null {
+  const euler = orientationEuler(def.direction, def.up);
+  // Small surface offset via polygonOffset on the material; do NOT nudge
+  // the projector origin, since that would shrink the projected footprint.
+  const geom = new DecalGeometry(surface, def.anchor, euler, def.size);
+  if (!geom.attributes.position || geom.attributes.position.count === 0) return null;
 
-  for (let j = 0; j <= N; j++) {
-    const v = j / N;
-    const left  = new THREE.Vector3().lerpVectors(p0, p3, v);
-    const right = new THREE.Vector3().lerpVectors(p1, p2, v);
-    for (let i = 0; i <= N; i++) {
-      const u = i / N;
-      const planar = new THREE.Vector3().lerpVectors(left, right, u);
-      // Two-sided raycast: pick nearest hit facing the ray origin so we
-      // never tunnel through to the far side of the head mesh.
-      raycaster.set(planar.clone().add(originOffset), invNormal);
-      const hitsFront = raycaster.intersectObject(surface, false);
-      raycaster.set(planar.clone().add(backOriginOffset), quad.normal);
-      const hitsBack = raycaster.intersectObject(surface, false);
-      const pickFront = hitsFront.find((h) => !h.face || h.face.normal.dot(quad.normal) > 0);
-      const pickBack  = hitsBack.find((h)  => !h.face || h.face.normal.dot(quad.normal) > 0);
-      let chosen: THREE.Intersection | null = null;
-      if (pickFront && pickBack) {
-        chosen = pickFront.distance <= pickBack.distance ? pickFront : pickBack;
-      } else {
-        chosen = pickFront ?? pickBack ?? null;
-      }
-      if (!chosen) {
-        grid[j * (N + 1) + i] = null;
-        continue;
-      }
-      const point = chosen.point.clone();
-      if (chosen.face) point.addScaledVector(chosen.face.normal, 0.006);
-      else point.addScaledVector(quad.normal, 0.006);
-      grid[j * (N + 1) + i] = point;
-    }
+  const fillTex = drawContourTexture(def.contour, { fill: true, stroke: false });
+  const outlineTex = drawContourTexture(def.contour, { fill: false, stroke: true });
+
+  // Fill and outline use the same DecalGeometry — cheap to reuse.
+  return {
+    outlineGeom: geom,
+    fillGeom: geom,
+    outlineTex,
+    fillTex,
+  };
+}
+
+function drawContourTexture(
+  contour: THREE.Vector2[],
+  opts: { fill: boolean; stroke: boolean },
+): THREE.CanvasTexture {
+  const S = 512;
+  const canvas = document.createElement("canvas");
+  canvas.width = S;
+  canvas.height = S;
+  const ctx = canvas.getContext("2d")!;
+  ctx.clearRect(0, 0, S, S);
+
+  // Contour is in [-1, 1]. Map to [pad, S-pad] with a small padding so the
+  // stroke never gets clipped by the canvas edge.
+  const pad = 12;
+  const toX = (u: number) => pad + ((u + 1) / 2) * (S - 2 * pad);
+  // Flip Y so contour +y renders upward on the decal.
+  const toY = (v: number) => S - (pad + ((v + 1) / 2) * (S - 2 * pad));
+
+  ctx.beginPath();
+  for (let i = 0; i < contour.length; i++) {
+    const p = contour[i];
+    const x = toX(p.x);
+    const y = toY(p.y);
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.closePath();
+
+  if (opts.fill) {
+    ctx.fillStyle = "#ffffff";
+    ctx.fill();
+  }
+  if (opts.stroke) {
+    ctx.lineWidth = 10;
+    ctx.lineJoin = "round";
+    ctx.strokeStyle = "#ffffff";
+    ctx.stroke();
   }
 
-  const positions: number[] = [];
-  for (let j = 0; j < N; j++) {
-    for (let i = 0; i < N; i++) {
-      const a = grid[j * (N + 1) + i];
-      const b = grid[j * (N + 1) + i + 1];
-      const c = grid[(j + 1) * (N + 1) + i];
-      const d = grid[(j + 1) * (N + 1) + i + 1];
-      if (a && b && d) positions.push(a.x, a.y, a.z, b.x, b.y, b.z, d.x, d.y, d.z);
-      if (a && d && c) positions.push(a.x, a.y, a.z, d.x, d.y, d.z, c.x, c.y, c.z);
-    }
-  }
-
-  if (positions.length === 0) return null;
-  const g = new THREE.BufferGeometry();
-  g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(positions), 3));
-  g.computeVertexNormals();
-
-  // Build perimeter outline from the uv-boundary grid points only
-  // (top row j=0, right col i=N, bottom row j=N reversed, left col i=0
-  // reversed). Only consecutive pairs where both endpoints projected
-  // successfully become line segments — no internal crease edges.
-  const boundary: Array<THREE.Vector3 | null> = [];
-  for (let i = 0; i <= N; i++) boundary.push(grid[0 * (N + 1) + i]);
-  for (let j = 1; j <= N; j++) boundary.push(grid[j * (N + 1) + N]);
-  for (let i = N - 1; i >= 0; i--) boundary.push(grid[N * (N + 1) + i]);
-  for (let j = N - 1; j >= 1; j--) boundary.push(grid[j * (N + 1) + 0]);
-  const linePos: number[] = [];
-  for (let k = 0; k < boundary.length; k++) {
-    const a = boundary[k];
-    const bb = boundary[(k + 1) % boundary.length];
-    if (!a || !bb) continue;
-    linePos.push(a.x, a.y, a.z, bb.x, bb.y, bb.z);
-  }
-  const outline = new THREE.BufferGeometry();
-  outline.setAttribute("position", new THREE.BufferAttribute(new Float32Array(linePos), 3));
-  return { mesh: g, outline };
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  return tex;
 }
 
 /* ---------- React components ---------- */
@@ -369,7 +427,7 @@ function useHeadGeometry(): BuiltHead | null {
 
 type RegionMeshProps = {
   id: HeadRegionId;
-  geom: RegionGeom;
+  decal: RegionDecal;
   selected: boolean;
   onToggle: (id: HeadRegionId) => void;
   selectedColor: THREE.Color;
@@ -377,38 +435,46 @@ type RegionMeshProps = {
   lineColor: THREE.Color;
 };
 
-function RegionMesh({ id, geom, selected, onToggle, selectedColor, glowColor, lineColor }: RegionMeshProps) {
-  const matRef = useRef<THREE.MeshBasicMaterial>(null);
-  const lineMatRef = useRef<THREE.LineBasicMaterial>(null);
+function RegionMesh({
+  id, decal, selected, onToggle, selectedColor, glowColor, lineColor,
+}: RegionMeshProps) {
+  const fillMatRef = useRef<THREE.MeshBasicMaterial>(null);
+  const outlineMatRef = useRef<THREE.MeshBasicMaterial>(null);
   const [hovered, setHovered] = useState(false);
 
   useFrame(({ clock }) => {
     const t = clock.getElapsedTime();
-    if (matRef.current) {
+    const fill = fillMatRef.current;
+    const line = outlineMatRef.current;
+    if (fill) {
       if (selected) {
         const pulse = 0.5 + 0.5 * Math.sin(t * 2.2);
-        matRef.current.color.copy(selectedColor).lerp(glowColor, pulse * 0.55);
-        matRef.current.opacity = 0.55 + pulse * 0.2;
+        fill.color.copy(selectedColor).lerp(glowColor, pulse * 0.55);
+        fill.opacity = 0.55 + pulse * 0.2;
+      } else if (hovered) {
+        fill.color.copy(selectedColor);
+        fill.opacity = 0.22;
       } else {
-        matRef.current.color.copy(selectedColor);
-        matRef.current.opacity = hovered ? 0.18 : 0.0;
+        fill.opacity = 0;
       }
     }
-    if (lineMatRef.current) {
+    if (line) {
       if (selected || hovered) {
-        lineMatRef.current.color.copy(selectedColor);
-        lineMatRef.current.opacity = 0.9;
+        line.color.copy(selectedColor);
+        line.opacity = 0.95;
       } else {
-        lineMatRef.current.color.copy(lineColor);
-        lineMatRef.current.opacity = 0.4;
+        line.color.copy(lineColor);
+        line.opacity = 0.55;
       }
     }
   });
 
   return (
     <group>
+      {/* Fill decal — surface-projected, tinted, alpha from contour. */}
       <mesh
-        geometry={geom.mesh}
+        geometry={decal.fillGeom}
+        renderOrder={4}
         onPointerOver={(e: ThreeEvent<PointerEvent>) => {
           e.stopPropagation();
           setHovered(true);
@@ -424,23 +490,35 @@ function RegionMesh({ id, geom, selected, onToggle, selectedColor, glowColor, li
         }}
       >
         <meshBasicMaterial
-          ref={matRef}
+          ref={fillMatRef}
+          map={decal.fillTex}
           transparent
           opacity={0}
-          side={THREE.DoubleSide}
+          depthTest
           depthWrite={false}
           polygonOffset
-          polygonOffsetFactor={-2}
+          polygonOffsetFactor={-4}
+          polygonOffsetUnits={-4}
+          alphaTest={0.05}
+          side={THREE.FrontSide}
         />
       </mesh>
-      <lineSegments geometry={geom.outline} renderOrder={3} raycast={() => null}>
-        <lineBasicMaterial
-          ref={lineMatRef}
+      {/* Outline decal — always visible, thin stroke from same contour. */}
+      <mesh geometry={decal.outlineGeom} raycast={() => null} renderOrder={5}>
+        <meshBasicMaterial
+          ref={outlineMatRef}
+          map={decal.outlineTex}
           transparent
-          opacity={0.4}
+          opacity={0.55}
+          depthTest
           depthWrite={false}
+          polygonOffset
+          polygonOffsetFactor={-6}
+          polygonOffsetUnits={-6}
+          alphaTest={0.05}
+          side={THREE.FrontSide}
         />
-      </lineSegments>
+      </mesh>
     </group>
   );
 }
@@ -466,8 +544,11 @@ function HeadMesh({ selected, onToggle }: HeadContentProps) {
       if (built) {
         built.full.dispose();
         for (const g of Object.values(built.regions)) {
-          g?.mesh.dispose();
-          g?.outline.dispose();
+          if (!g) continue;
+          g.fillGeom.dispose();
+          if (g.outlineGeom !== g.fillGeom) g.outlineGeom.dispose();
+          g.fillTex.dispose();
+          g.outlineTex.dispose();
         }
       }
     };
@@ -489,13 +570,13 @@ function HeadMesh({ selected, onToggle }: HeadContentProps) {
       )}
       {/* Selectable regions on the actual head surface */}
       {HEAD_REGION_IDS.map((id) => {
-        const g = built.regions[id];
-        if (!g) return null;
+        const d = built.regions[id];
+        if (!d) return null;
         return (
           <RegionMesh
             key={id}
             id={id}
-            geom={g}
+            decal={d}
             selected={selectedSet.has(id)}
             onToggle={onToggle}
             selectedColor={tokens.selected}
