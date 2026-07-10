@@ -220,154 +220,117 @@ function paintRegions(
     // but not selectable.
   }
 
+  // Build a global key -> triangle-index map so we can grow each region by
+  // one triangle ring and compute a smooth per-vertex alpha falloff.
+  const q = 1e4;
+  const keyOf = (x: number, y: number, z: number) =>
+    `${Math.round(x * q)},${Math.round(y * q)},${Math.round(z * q)}`;
+  const triKeys: [string, string, string][] = new Array(triCount);
+  const keyToTris = new Map<string, number[]>();
+  for (let t = 0; t < triCount; t++) {
+    const i0 = t * 9;
+    const k0 = keyOf(pos[i0],     pos[i0 + 1], pos[i0 + 2]);
+    const k1 = keyOf(pos[i0 + 3], pos[i0 + 4], pos[i0 + 5]);
+    const k2 = keyOf(pos[i0 + 6], pos[i0 + 7], pos[i0 + 8]);
+    triKeys[t] = [k0, k1, k2];
+    for (const k of [k0, k1, k2]) {
+      const list = keyToTris.get(k);
+      if (list) list.push(t);
+      else keyToTris.set(k, [t]);
+    }
+  }
+
   const out: Record<HeadRegionId, THREE.BufferGeometry | null> = {
     forehead: null, left_temple: null, right_temple: null, left_jaw: null,
     right_jaw: null, left_neck: null, right_neck: null, crown: null, back_head: null,
   };
   for (const id of HEAD_REGION_IDS) {
-    const tris = buckets[id];
-    if (tris.length === 0) continue;
-    const positions = new Float32Array(tris.length * 9);
-    const normals = new Float32Array(tris.length * 9);
-    for (let k = 0; k < tris.length; k++) {
-      const src = tris[k] * 9;
+    const coreTris = buckets[id];
+    if (coreTris.length === 0) continue;
+    const coreSet = new Set(coreTris);
+
+    // Add a one-ring of border triangles so the visible perimeter sits
+    // inside triangles, not along their edges.
+    const patchSet = new Set<number>(coreSet);
+    for (const t of coreTris) {
+      const [k0, k1, k2] = triKeys[t];
+      for (const k of [k0, k1, k2]) {
+        const list = keyToTris.get(k);
+        if (!list) continue;
+        for (const nt of list) patchSet.add(nt);
+      }
+    }
+
+    // Per-vertex-key alpha: fraction of adjacent patch triangles that are
+    // in the core anatomical set. Interior => 1, pure border => 0.
+    const keyCore = new Map<string, number>();
+    const keyTotal = new Map<string, number>();
+    for (const t of patchSet) {
+      const inCore = coreSet.has(t);
+      const [k0, k1, k2] = triKeys[t];
+      for (const k of [k0, k1, k2]) {
+        keyTotal.set(k, (keyTotal.get(k) ?? 0) + 1);
+        if (inCore) keyCore.set(k, (keyCore.get(k) ?? 0) + 1);
+      }
+    }
+    const alpha = new Map<string, number>();
+    for (const [k, tot] of keyTotal) {
+      alpha.set(k, (keyCore.get(k) ?? 0) / tot);
+    }
+
+    // Laplacian smoothing (2 passes) over patch-internal key adjacency,
+    // so the alpha falloff follows a smooth contour rather than the raw
+    // mesh edges. Border keys (alpha 0) act as an anchor.
+    const neighbors = new Map<string, Set<string>>();
+    const addN = (a: string, b: string) => {
+      let s = neighbors.get(a);
+      if (!s) { s = new Set(); neighbors.set(a, s); }
+      s.add(b);
+    };
+    for (const t of patchSet) {
+      const [k0, k1, k2] = triKeys[t];
+      addN(k0, k1); addN(k1, k0);
+      addN(k1, k2); addN(k2, k1);
+      addN(k2, k0); addN(k0, k2);
+    }
+    for (let pass = 0; pass < 2; pass++) {
+      const next = new Map<string, number>();
+      for (const [k, a] of alpha) {
+        const ns = neighbors.get(k);
+        if (!ns || ns.size === 0) { next.set(k, a); continue; }
+        let sum = 0;
+        for (const n of ns) sum += alpha.get(n) ?? 0;
+        const avg = sum / ns.size;
+        // Preserve pure-border zeros so the fade actually reaches transparent.
+        next.set(k, a === 0 ? 0 : a * 0.5 + avg * 0.5);
+      }
+      for (const [k, v] of next) alpha.set(k, v);
+    }
+
+    // Emit non-indexed geometry with an aRegion attribute per corner.
+    const patchTris = [...patchSet];
+    const N = patchTris.length;
+    const positions = new Float32Array(N * 9);
+    const normals = new Float32Array(N * 9);
+    const aRegion = new Float32Array(N * 3);
+    for (let k = 0; k < N; k++) {
+      const src = patchTris[k] * 9;
       for (let j = 0; j < 9; j++) {
         positions[k * 9 + j] = pos[src + j];
         normals[k * 9 + j] = nrm[src + j];
       }
+      const keys = triKeys[patchTris[k]];
+      aRegion[k * 3    ] = alpha.get(keys[0]) ?? 0;
+      aRegion[k * 3 + 1] = alpha.get(keys[1]) ?? 0;
+      aRegion[k * 3 + 2] = alpha.get(keys[2]) ?? 0;
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.BufferAttribute(positions, 3));
     g.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
+    g.setAttribute("aRegion", new THREE.BufferAttribute(aRegion, 1));
     out[id] = g;
   }
   return out;
-}
-
-/**
- * Compute the boundary edge loop of a non-indexed triangle patch. Any edge
- * that appears in exactly one triangle of the patch is a boundary edge.
- * Returns a BufferGeometry suitable for THREE.LineSegments.
- */
-function boundaryEdges(
-  patch: THREE.BufferGeometry,
-  surface: THREE.Mesh,
-): THREE.BufferGeometry {
-  const p = patch.attributes.position.array as Float32Array;
-  const triCount = p.length / 9;
-  // Quantize vertices so shared edges match despite float noise.
-  const q = 1e4;
-  const key = (x: number, y: number, z: number) =>
-    `${Math.round(x * q)},${Math.round(y * q)},${Math.round(z * q)}`;
-  type V3 = [number, number, number];
-  const vertPos = new Map<string, V3>();
-  const edgeCount = new Map<string, number>();
-  const edgeEnds = new Map<string, [string, string]>();
-  const addEdge = (a: V3, b: V3) => {
-    const ka = key(a[0], a[1], a[2]);
-    const kb = key(b[0], b[1], b[2]);
-    vertPos.set(ka, a);
-    vertPos.set(kb, b);
-    const k = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
-    edgeCount.set(k, (edgeCount.get(k) ?? 0) + 1);
-    if (!edgeEnds.has(k)) edgeEnds.set(k, [ka, kb]);
-  };
-  for (let t = 0; t < triCount; t++) {
-    const o = t * 9;
-    const A: V3 = [p[o], p[o + 1], p[o + 2]];
-    const B: V3 = [p[o + 3], p[o + 4], p[o + 5]];
-    const C: V3 = [p[o + 6], p[o + 7], p[o + 8]];
-    addEdge(A, B);
-    addEdge(B, C);
-    addEdge(C, A);
-  }
-
-  // Build adjacency graph from boundary edges only.
-  const adj = new Map<string, string[]>();
-  for (const [k, n] of edgeCount) {
-    if (n !== 1) continue;
-    const [ka, kb] = edgeEnds.get(k)!;
-    (adj.get(ka) ?? adj.set(ka, []).get(ka)!).push(kb);
-    (adj.get(kb) ?? adj.set(kb, []).get(kb)!).push(ka);
-  }
-
-  // Chain boundary edges into ordered polylines (may be open or closed).
-  const visited = new Set<string>();
-  const chains: { pts: V3[]; closed: boolean }[] = [];
-  for (const start of adj.keys()) {
-    if (visited.has(start)) continue;
-    const keys: string[] = [];
-    let prev: string | null = null;
-    let cur: string | null = start;
-    let guard = 0;
-    while (cur && !visited.has(cur) && guard++ < 200000) {
-      visited.add(cur);
-      keys.push(cur);
-      const next: string | undefined = (adj.get(cur) ?? []).find(
-        (n) => n !== prev && !visited.has(n),
-      );
-      prev = cur;
-      cur = next ?? null;
-    }
-    if (keys.length < 4) continue;
-    // Closed if the last vertex is adjacent to the start vertex.
-    const closed = (adj.get(keys[keys.length - 1]) ?? []).includes(keys[0]);
-    chains.push({ pts: keys.map((k) => vertPos.get(k)!), closed });
-  }
-
-  // Chaikin corner-cutting, 2 iterations, closed loops.
-  const chaikin = (pts: V3[], closed: boolean): V3[] => {
-    const out: V3[] = [];
-    const n = pts.length;
-    if (n < 2) return pts;
-    if (!closed) out.push(pts[0]);
-    const last = closed ? n : n - 1;
-    for (let i = 0; i < last; i++) {
-      const a = pts[i];
-      const b = pts[(i + 1) % n];
-      out.push([a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25, a[2] * 0.75 + b[2] * 0.25]);
-      out.push([a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75, a[2] * 0.25 + b[2] * 0.75]);
-    }
-    if (!closed) out.push(pts[n - 1]);
-    return out;
-  };
-
-  // Snap each smoothed vertex back onto the head surface by raycasting from
-  // outside toward the head centre through the point.
-  const raycaster = new THREE.Raycaster();
-  const centre = new THREE.Vector3(0, 0, 0);
-  const snap = (v: V3): V3 => {
-    const p = new THREE.Vector3(v[0], v[1], v[2]);
-    const dir = p.clone().sub(centre).normalize();
-    const origin = p.clone().add(dir.clone().multiplyScalar(2));
-    raycaster.set(origin, dir.clone().negate());
-    const hits = raycaster.intersectObject(surface, false);
-    if (hits.length > 0) {
-      const h = hits[0].point;
-      return [h.x, h.y, h.z];
-    }
-    return v;
-  };
-
-  const segs: number[] = [];
-  const MAX_SEG = 0.12; // world units; drop long jumps across mesh gaps
-  for (const chain of chains) {
-    let pts = chaikin(chaikin(chain.pts, chain.closed), chain.closed);
-    pts = pts.map(snap);
-    const n = pts.length;
-    const last = chain.closed ? n : n - 1;
-    for (let i = 0; i < last; i++) {
-      const a = pts[i];
-      const b = pts[(i + 1) % n];
-      const dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2];
-      if (dx * dx + dy * dy + dz * dz > MAX_SEG * MAX_SEG) continue;
-      segs.push(a[0], a[1], a[2], b[0], b[1], b[2]);
-    }
-  }
-
-  const geom = new THREE.BufferGeometry();
-  geom.setAttribute("position", new THREE.BufferAttribute(new Float32Array(segs), 3));
-  return geom;
 }
 
 /* ---------- React components ---------- */
