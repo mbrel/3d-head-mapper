@@ -22,11 +22,11 @@ import type { HeadModelChoice } from "@/components/HeadModelPicker";
  * oklch is inconsistent across engines.
  */
 const PALETTE = {
-  base: "#e6ebf3",         // --surface: oklch(0.94 0.015 255)
-  line: "#a3b0c9",         // --head-line: oklch(0.72 0.03 255)
-  lineStrong: "#6f7d97",   // --head-line-strong: oklch(0.55 0.04 255)
-  selected: "#5e83f3",     // --head-selected: oklch(0.66 0.19 258)
-  glow: "#8fa9f7",         // --head-selected-glow: oklch(0.78 0.16 258)
+  base: "#f0f3f9",         // --surface (a touch lighter for airiness)
+  line: "#b8c2d6",         // --head-line
+  lineStrong: "#8290ab",   // --head-line-strong
+  selected: "#5e83f3",     // --head-selected
+  glow: "#8fa9f7",         // --head-selected-glow
 } as const;
 
 function useTokens() {
@@ -173,10 +173,11 @@ function HeadMesh({ selected, onToggle, model }: HeadContentProps) {
 export function Head3D({ selected, onToggle, model }: HeadContentProps) {
   return (
     <div className="w-full h-full">
-      <Canvas camera={{ position: [0, 0.1, 3.4], fov: 30 }} dpr={[1, 2]}>
-        <ambientLight intensity={0.85} />
-        <directionalLight position={[1.5, 2.2, 2.5]} intensity={0.55} />
-        <directionalLight position={[-2, 0.5, -1.5]} intensity={0.15} />
+      <Canvas camera={{ position: [0, 0.1, 3.6], fov: 28 }} dpr={[1, 2]}>
+        <hemisphereLight args={["#ffffff", "#c9d3e6", 0.9]} />
+        <directionalLight position={[1.8, 2.5, 2.2]} intensity={0.7} />
+        <directionalLight position={[-2.2, 0.3, 1]} intensity={0.25} />
+        <directionalLight position={[0, 0.5, -2]} intensity={0.15} />
         <HeadMesh selected={selected} onToggle={onToggle} model={model} />
         <OrbitControls
           enablePan={false}
