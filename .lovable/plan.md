@@ -1,42 +1,44 @@
-# Restore the original head appearance
+# Precise surface regions with visible outlines
 
-## What went wrong
+## Goal
 
-To unblock the 404 on `head-face.obj`, I swapped the whole head for a plain procedural ellipsoid + nose/brow bumps. That works but visibly changes the look — the scanned-face silhouette, edge lines and proportions you had before are gone.
+Keep the current head model and visuals untouched. Replace the current region hit-volumes with 9 precise surface patches carved out of the actual head mesh, each with a thin outline that curves with the surface and rotates with the head. The visible outlined patch and the click target are the exact same geometry.
 
-## Fix
+## Scope
 
-Bring back the previous head visuals, but source the mesh from an asset that is actually bundled by Vite (so it can't 404), and keep the region-mapping fix from the last iteration.
+Only `src/components/Head3D.tsx` changes. No asset changes, no model swap, no changes to `paintRegions` region IDs, no changes to camera/OrbitControls/colours/layout.
 
-Changes, all inside `src/components/Head3D.tsx` (+ one new asset):
+## Changes
 
-1. Add a real CC0 head mesh to the repo as `src/assets/head.glb` (binary glTF, ~200–400 KB, CC0 from Poly Haven / Sketchfab CC0). Import it with `?url` so Vite fingerprints and serves it:
-   ```ts
-   import headUrl from "@/assets/head.glb?url";
-   ```
-   This replaces the broken `head-face.obj.asset.json` indirection that caused the 404.
-2. Load it with `GLTFLoader` inside a `useLoader` hook wrapped in `<Suspense>` (same shape as before). Extract the first `Mesh`, bake its world transform, and normalize it to the same head-local bounds we use for region math (centre at origin, height ≈ 1.6, +Z forward).
-3. Rebuild `buildHead(faceGeom)`:
-   - Use the loaded face mesh as the visible head surface (restores the original look: real facial geometry, cheekbones, nose, lips, ears if present).
-   - If the GLB has no ears / no neck, keep the small ear ellipsoids and tapered neck cylinder from the current code as add-ons so the silhouette still reads correctly.
-   - Recompute the merged geometry + `EdgesGeometry` from this, so the contour lines match the real mesh again (that's what gave it the "line-drawn head" style).
-4. Keep `paintRegions` exactly as it is now — the anatomical thresholds (hairline, brow, eye line, mouth, jaw, chin, temple, ear band) already work against normalized head bounds, so they apply cleanly to the real mesh.
-5. Delete the procedural ellipsoid/nose-bump/brow-ridge/chin-taper block introduced in the last fix.
-6. Error-handling: `<Suspense>` fallback = `null` (as today) and an error boundary around the Canvas so a future asset problem shows a small inline message instead of the whole-page "This page didn't load" screen.
+1. **Keep the existing `useHeadGeometry()`, `buildHead()`, and the loaded GLB exactly as they are.** The visible head (`built.full` mesh + `EdgesGeometry` contour lines) stays untouched.
 
-Nothing else changes: `RegionMesh`, `Head3D`, `OrbitControls`, colours, layout, 9 region IDs, selection colours, rotation behaviour, interaction — all untouched.
+2. **Tighten `paintRegions` so each region is a clean anatomical patch** (no changes to region IDs). Adjust the current thresholds so:
+   - **Forehead**: front-facing (`nFront > 0.6`), between brow and hairline, `|x| < W*0.42`, `z > W*0.15` — excludes nose bridge via `|x| > W*0.05 || cy > yBrow + H*0.03`.
+   - **Left/right temple**: side-facing, between outer-eye and hairline, `|x| ∈ [W*0.48, W*0.75]`, in front of ear band.
+   - **Left/right jaw**: `nFront > 0.4`, `cy ∈ [yChin+H*0.02, yJawTop]`, `|x| ∈ [W*0.20, W*0.70]`, `z > -W*0.05` — excludes chin centre (`|x| > W*0.12`) and lips (`cy < yMouth - H*0.02`).
+   - **Left/right neck**: `cy < yChin - H*0.01`, side-facing (`nSide > 0.35`), excludes underside of jaw (`nUp > -0.3`), excludes back centre (`|x| > W*0.10 || cz > -W*0.20`), and stops at the neck base (`cy > yBot + H*0.05`) so it never reaches shoulders/chest.
+   - **Crown**: `nUp > 0.55` AND `cy > yTop - H*0.22` — top scalp cap only.
+   - **Back of head**: `cz < -W*0.15`, `cy > yChin`, `nFront < -0.2`, excludes crown and neck.
+   - **Every region**: add a small **anatomical gap** by requiring each triangle to sit at least ~2–3% of head height away from the neighbouring region's threshold (e.g. forehead stops at `yHairline - H*0.015`, crown starts at `yHairline + H*0.015`). This produces the visible seams the user asked for.
+   - Ears explicitly excluded from every bucket (already done).
+
+3. **Add a per-region outline geometry.** For each region's `BufferGeometry`, build an `EdgesGeometry(regionGeom, 60)` — a high threshold-angle collapses interior triangle edges and leaves only the boundary loop of the patch. Store as `built.regionEdges: Record<HeadRegionId, THREE.BufferGeometry | null>`.
+
+4. **Render outlines in `HeadMesh`.** For each region, render a `<lineSegments geometry={regionEdges[id]}>` with `lineBasicMaterial` using `tokens.lineStrong`, `transparent`, `opacity 0.9`, `depthTest`, `polygonOffset` so it sits just above the head surface and rotates with the group. Always visible (before selection).
+
+5. **Region fill behaviour (unchanged interior):** the existing `RegionMesh` already renders each patch with `opacity: 0` when unselected and pulses the blue when selected. Keep it. Just make sure the fill mesh and the outline mesh use the SAME `built.regions[id]` geometry so click hit-area == visible patch exactly.
+
+6. **Selection visual**: unchanged — soft blue pulse fill; outline stays visible on top.
+
+## Technical notes
+
+- `EdgesGeometry(geom, 60)` on a non-indexed patch works because triangles inside the patch share edges (angle ≈ small on a smooth mesh) and only the perimeter edges are unshared → outline is the boundary. If the mesh is too faceted and interior edges leak through, fall back to computing the boundary from the half-edge count: any edge that appears in exactly one triangle of the patch is a boundary edge. Implement a small helper `boundaryEdges(geom)` returning a `BufferGeometry` of `LineSegments`-ready positions.
+- Outlines get `renderOrder = 3` and `polygonOffsetFactor = -3` so they're never z-fought by the base head or the pulse fill.
+- Anatomical gaps are produced purely in `paintRegions` thresholds; no post-processing shrink needed.
+- No changes to `Head3D`, `OrbitControls`, camera, tokens, or `HeadRegionId`.
 
 ## Verification
 
-- Reload `/`: head renders with the original scanned-face look, no 404 in Network tab.
-- Playwright at 1280×1800, screenshots at front / 3-4 / side / back; click each of the 9 sidebar regions and confirm the highlight lands on the correct anatomy.
-- `bun run build` passes and the GLB is emitted as a hashed asset under `/assets/`.
-
-## One thing I need from you
-
-I don't have a specific CC0 head GLB picked yet. Two options:
-
-- **A. You upload one** (drag a `.glb` into chat). Best if you have a specific look in mind — I'll wire it up as-is.
-- **B. I pick a neutral CC0 head** from Poly Haven / Sketchfab CC0 and bundle it. Faster, but the exact face won't match whatever the previous OBJ was.
-
-Tell me A or B (and attach the file if A) and I'll implement.
+- Playwright at 1280×1800: screenshot front, 3⁄4, side, back. Confirm 9 thin outline loops visible on the head before any click, seams between neighbours, no outline crossing into nose / hair / shoulders / chest.
+- Click each sidebar region → the same outlined patch pulses blue; outline still visible.
+- Rotate the head → outlines follow the surface.
