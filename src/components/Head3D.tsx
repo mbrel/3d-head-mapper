@@ -1,10 +1,7 @@
-import { useMemo, useRef, useState, useCallback, useEffect, Suspense } from "react";
-import { Canvas, useFrame, useLoader, type ThreeEvent } from "@react-three/fiber";
+import { useMemo, useRef, useState, useEffect, Suspense } from "react";
+import { Canvas, useFrame, type ThreeEvent } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
-import { OBJLoader } from "three/examples/jsm/loaders/OBJLoader.js";
-import { mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import headFaceAsset from "@/assets/head-face.obj.asset.json";
 import { HEAD_REGION_IDS, type HeadRegionId } from "@/lib/headRegions";
 
 /* ---------- colour tokens ---------- */
@@ -50,37 +47,71 @@ type BuiltHead = {
 };
 
 /**
- * The CC0 face-only mesh gives us real facial anatomy (nose, brow, cheek, jaw).
- * We complete the head by fitting a hemispherical cranium to the face boundary,
- * add small ear lobes and a neck cylinder. Everything lives in head-local space:
- *   +Y up, +Z forward (facing the camera), head centred at origin.
+ * Fully procedural head: an ellipsoid skull with a slightly flattened face
+ * plane, a subtle nose bump and brow ridge, plus small ear ellipsoids and a
+ * neck cylinder. Head-local space: +Y up, +Z forward, centred at origin.
  */
-function buildHead(faceRaw: THREE.BufferGeometry): BuiltHead {
-  // 1. normalise the face mesh to origin + unit-ish scale
-  const face = mergeVertices(faceRaw, 1e-4);
-  face.computeBoundingBox();
-  const bb = face.boundingBox!;
-  const cx = (bb.min.x + bb.max.x) / 2;
-  const cy = (bb.min.y + bb.max.y) / 2;
-  const cz = (bb.min.z + bb.max.z) / 2;
-  const height = bb.max.y - bb.min.y;
-  const s = 1.6 / height; // target head height ~1.6 units
-  const m = new THREE.Matrix4().makeTranslation(-cx, -cy, -cz).premultiply(
-    new THREE.Matrix4().makeScale(s, s, s),
-  );
-  face.applyMatrix4(m);
-  face.computeVertexNormals();
-  face.computeBoundingBox();
-  const fbb = face.boundingBox!;
+function buildHead(): BuiltHead {
+  // Target head bounds (unit-ish; head height ~1.6).
+  const yTop = 0.85;
+  const yBot = -0.75;
+  const H = yTop - yBot;
+  const xMax = 0.62;                 // half-width of head at widest
+  const yJaw = yTop - H * 0.78;
+  const yChin = yTop - H * 0.90;
+  const yBrow = yTop - H * 0.40;
+  const zFront = xMax * 0.9;
+  const zBack = -xMax * 1.05;
 
-  const yTop = fbb.max.y;
-  const yBot = fbb.min.y;
-  const yJaw = yBot + (yTop - yBot) * 0.28;   // jaw line
-  const yChin = yBot + (yTop - yBot) * 0.12;  // chin bottom
-  const yBrow = yBot + (yTop - yBot) * 0.62;  // brow ridge
-  const xMax = Math.max(-fbb.min.x, fbb.max.x);
-  const zFront = fbb.max.z;
-  const zBack = fbb.min.z;
+  /* ---------- 1. skull ellipsoid with facial features ---------- */
+  const skull = new THREE.SphereGeometry(1, 56, 40);
+  {
+    const pos = skull.attributes.position;
+    const rx = xMax;
+    const ryTop = yTop;
+    const ryBot = Math.abs(yJaw) * 1.05;
+    const rzFront = xMax * 0.9;
+    const rzBack = xMax * 1.05;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const y = pos.getY(i);
+      const z = pos.getZ(i);
+      const ry = y >= 0 ? ryTop : ryBot;
+      const rz = z >= 0 ? rzFront : rzBack;
+      let px = x * rx;
+      let py = y * ry;
+      let pz = z * rz;
+
+      // Flatten the front plane slightly to read as a face rather than a ball.
+      if (pz > 0) {
+        const front = pz / rzFront; // 0..1
+        pz -= front * front * xMax * 0.18;
+      }
+
+      // Nose bump: small forward push in a narrow central mask around nose Y.
+      const yNose = yTop - H * 0.55;
+      const dyN = (py - yNose) / (H * 0.10);
+      const dxN = px / (xMax * 0.10);
+      const noseMask = Math.exp(-(dxN * dxN + dyN * dyN));
+      if (pz > 0) pz += noseMask * xMax * 0.22;
+
+      // Brow ridge: subtle horizontal ridge just above eyes.
+      const dyB = (py - yBrow) / (H * 0.05);
+      const browMask = Math.exp(-dyB * dyB) * Math.max(0, 1 - Math.abs(px) / (xMax * 0.55));
+      if (pz > 0) pz += browMask * xMax * 0.05;
+
+      // Chin taper: pull the very bottom-front slightly forward and inward.
+      if (py < yJaw && pz > 0) {
+        const chinT = (yJaw - py) / (yJaw - yBot);
+        pz -= chinT * chinT * xMax * 0.05;
+        px *= 1 - chinT * 0.15;
+      }
+
+      pos.setXYZ(i, px, py, pz);
+    }
+    pos.needsUpdate = true;
+  }
+  skull.computeVertexNormals();
 
   /* ---------- 2. cranium: ellipsoidal cap behind the face ---------- */
   // Head radii — width, height, depth (front-to-back). Depth is large so the
@@ -139,8 +170,7 @@ function buildHead(faceRaw: THREE.BufferGeometry): BuiltHead {
   neck.translate(0, neckTopY - neckH / 2, -xMax * 0.1);
 
   /* ---------- 5. merge everything into one geometry ---------- */
-  // BufferGeometryUtils.mergeGeometries handles attribute alignment.
-  const parts = [face, cranium, earL, earR, neck].map((g) => {
+  const parts = [skull, earL, earR, neck].map((g) => {
     const cloned = g.clone();
     // Ensure they all have the same attributes: position + normal only
     const keep = ["position", "normal"];
@@ -311,18 +341,7 @@ function paintRegions(
 /* ---------- React components ---------- */
 
 function useHeadGeometry(): BuiltHead | null {
-  // OBJLoader returns a Group; extract the merged BufferGeometry.
-  const group = useLoader(OBJLoader, headFaceAsset.url);
-  return useMemo(() => {
-    let face: THREE.BufferGeometry | null = null;
-    group.traverse((obj) => {
-      if ((obj as THREE.Mesh).isMesh && !face) {
-        face = (obj as THREE.Mesh).geometry as THREE.BufferGeometry;
-      }
-    });
-    if (!face) return null;
-    return buildHead(face);
-  }, [group]);
+  return useMemo(() => buildHead(), []);
 }
 
 type RegionMeshProps = {
