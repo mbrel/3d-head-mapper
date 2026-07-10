@@ -1,0 +1,221 @@
+import * as THREE from "three";
+import { mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+
+/**
+ * Proportions for a stylised head + neck built by deforming a unit sphere.
+ * Everything is normalised so the head sits centred at the origin,
+ * +Y up, +Z forward. Woman/Man differ only in these numbers.
+ */
+export type HeadProfile = {
+  /** Overall width (x radius) as a fraction of the sphere. */
+  width: number;
+  /** Head height. */
+  height: number;
+  /** Front-of-face depth (z > 0). */
+  depthFront: number;
+  /** Back-of-head depth (z < 0). Slightly deeper than the face. */
+  depthBack: number;
+  /** How much the lower face tapers toward the chin. 0 = no taper, 1 = pointy. */
+  jawTaper: number;
+  /** Forward push of the forehead / brow ridge. */
+  browProject: number;
+  /** Length of the neck below the jaw. */
+  neckLength: number;
+  /** Neck radius as fraction of head width. */
+  neckRadius: number;
+  /** Vertical position of the jaw line inside the head (0=chin bottom, 1=top). */
+  jawLine: number;
+};
+
+export const WOMAN_PROFILE: HeadProfile = {
+  width: 0.78,
+  height: 1.02,
+  depthFront: 0.82,
+  depthBack: 0.94,
+  jawTaper: 0.42,
+  browProject: 0.03,
+  neckLength: 0.42,
+  neckRadius: 0.44,
+  jawLine: 0.22,
+};
+
+export const MAN_PROFILE: HeadProfile = {
+  width: 0.86,
+  height: 1.02,
+  depthFront: 0.86,
+  depthBack: 0.98,
+  jawTaper: 0.28,
+  browProject: 0.06,
+  neckLength: 0.44,
+  neckRadius: 0.52,
+  jawLine: 0.24,
+};
+
+export type BuiltHead = {
+  /** Head-only geometry (skull + face), used for skull-based regions. */
+  head: THREE.BufferGeometry;
+  /** Neck-only geometry (cylinder blended into the head), for neck regions. */
+  neck: THREE.BufferGeometry;
+  /** Combined mesh for the soft sculpt base pass. */
+  combined: THREE.BufferGeometry;
+  /** Landmarks (all in head-local units) used by the region painter. */
+  landmarks: HeadLandmarks;
+};
+
+export type HeadLandmarks = {
+  yTop: number;
+  yChin: number;
+  yNeckBottom: number;
+  yCrown: number;
+  yBrow: number;
+  yEye: number;
+  yCheek: number;
+  yJawLine: number;
+  halfWidth: number;
+  depthFront: number;
+  depthBack: number;
+  neckRadius: number;
+};
+
+/**
+ * Build a smooth head geometry by deforming a subdivided sphere.
+ * No polygon facets in the final surface — vertices are merged and
+ * normals are computed for smooth shading.
+ */
+export function buildProceduralHead(profile: HeadProfile): BuiltHead {
+  // 1. Head from a high-res sphere so shading reads as organic sculpture.
+  const head = new THREE.SphereGeometry(1, 96, 64);
+  const pos = head.attributes.position as THREE.BufferAttribute;
+
+  const { width, height, depthFront, depthBack, jawTaper, browProject, jawLine } = profile;
+
+  for (let i = 0; i < pos.count; i++) {
+    let x = pos.getX(i);
+    let y = pos.getY(i);
+    let z = pos.getZ(i);
+
+    // Baseline head-shape scaling (asymmetric depth: face vs occiput).
+    const depth = z >= 0 ? depthFront : depthBack;
+    x *= width;
+    y *= height;
+    z *= depth;
+
+    // Lower-face taper toward the chin.
+    if (y < 0) {
+      const t = Math.min(1, -y / (height * 0.9));
+      const taper = 1 - jawTaper * t * t;
+      x *= taper;
+      // Chin comes forward a touch and tucks under.
+      z += -0.05 * t * t;
+    }
+
+    // Brow / forehead forward projection on the front upper face.
+    if (z > 0 && y > 0) {
+      const browBlend =
+        Math.max(0, y / height) * Math.max(0, z / depthFront);
+      z += browProject * browBlend;
+    }
+
+    // Slight cheek pull-in on the front lower sides, gives a face shape.
+    if (y < height * 0.15 && y > -height * 0.6 && z > 0) {
+      const s = Math.abs(x) / (width);
+      const inward = Math.max(0, s - 0.6) * 0.12;
+      z -= inward;
+    }
+
+    // Occiput fullness — slight bulge at back-top of skull.
+    if (z < 0 && y > 0) {
+      const bulge = (y / height) * (-z / depthBack) * 0.06;
+      z -= bulge;
+    }
+
+    pos.setXYZ(i, x, y, z);
+  }
+  pos.needsUpdate = true;
+
+  const headMerged = mergeVertices(head, 1e-4);
+  headMerged.computeVertexNormals();
+  headMerged.computeBoundingBox();
+  const hbb = headMerged.boundingBox!;
+
+  // Landmarks are derived from the actual bounding box after deformation,
+  // so the same anatomical rules apply to any profile (Woman/Man).
+  const yTop = hbb.max.y;
+  const yChin = hbb.min.y;
+  const H = yTop - yChin;
+  const yJawLineAbs = yChin + H * jawLine;
+
+  // 2. Neck: tapered cylinder starting just above chin, blended visually.
+  const neckR = width * profile.neckRadius;
+  const neckH = profile.neckLength;
+  const neck = new THREE.CylinderGeometry(neckR * 0.95, neckR * 1.05, neckH, 48, 6, true);
+  // Position so its top sits inside the jaw area (embedded, not floating).
+  neck.translate(0, yJawLineAbs - neckH / 2 + 0.02, -0.04);
+
+  // Gently soften the neck top into the jaw by pulling top-ring vertices in +Z.
+  const npos = neck.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < npos.count; i++) {
+    const y = npos.getY(i);
+    // Push the very top ring slightly forward to hug the chin curve.
+    if (y > yJawLineAbs - 0.05) {
+      const x = npos.getX(i);
+      const z = npos.getZ(i);
+      npos.setXYZ(i, x * 0.98, y, z + 0.02);
+    }
+  }
+  npos.needsUpdate = true;
+  neck.computeVertexNormals();
+
+  const neckMerged = mergeVertices(neck, 1e-4);
+  neckMerged.computeVertexNormals();
+
+  // 3. Combined mesh for the base pass (visual only — regions are painted
+  //    onto `head` and `neck` separately so anatomy stays clean).
+  const combined = mergeGeometries([headMerged, neckMerged]);
+  combined.computeVertexNormals();
+
+  const landmarks: HeadLandmarks = {
+    yTop,
+    yChin,
+    yNeckBottom: yJawLineAbs - neckH,
+    yCrown: yTop - H * 0.22,
+    yBrow: yChin + H * 0.7,
+    yEye: yChin + H * 0.6,
+    yCheek: yChin + H * 0.42,
+    yJawLine: yJawLineAbs,
+    halfWidth: Math.max(-hbb.min.x, hbb.max.x),
+    depthFront: hbb.max.z,
+    depthBack: -hbb.min.z,
+    neckRadius: neckR,
+  };
+
+  return { head: headMerged, neck: neckMerged, combined, landmarks };
+}
+
+/** Merge a list of position+normal geometries into one, non-indexed. */
+function mergeGeometries(geoms: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  const parts = geoms.map((g) => {
+    const c = g.clone();
+    for (const k of Object.keys(c.attributes)) {
+      if (k !== "position" && k !== "normal") c.deleteAttribute(k);
+    }
+    if (!c.attributes.normal) c.computeVertexNormals();
+    return c.toNonIndexed();
+  });
+  let count = 0;
+  for (const p of parts) count += p.attributes.position.count;
+  const positions = new Float32Array(count * 3);
+  const normals = new Float32Array(count * 3);
+  let off = 0;
+  for (const p of parts) {
+    const pa = p.attributes.position.array as ArrayLike<number>;
+    const na = p.attributes.normal.array as ArrayLike<number>;
+    for (let i = 0; i < pa.length; i++) positions[off * 3 + i] = pa[i];
+    for (let i = 0; i < na.length; i++) normals[off * 3 + i] = na[i];
+    off += p.attributes.position.count;
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+  out.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
+  return out;
+}
