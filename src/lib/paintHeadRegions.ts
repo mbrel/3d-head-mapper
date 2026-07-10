@@ -39,32 +39,32 @@ function classify(
   const hw = L.halfWidth;
 
   // Crown — top cap of scalp only.
-  if (y > L.yCrown && Math.abs(x) < hw * 0.78 && z > -L.depthBack * 0.55) {
+  if (y > L.yCrown + H * 0.02) {
     return "crown";
   }
 
-  // Back of head — posterior skull, above jaw line.
-  if (z < -L.depthBack * 0.1 && y > L.yJawLine && y < L.yTop - 0.02) {
-    if (y < L.yCrown - 0.01 || z < -L.depthBack * 0.4) return "back_head";
+  // Back of head — posterior skull only (well behind the ear line).
+  if (z < -L.depthBack * 0.35 && y > L.yJawLine + H * 0.05 && y <= L.yCrown + H * 0.02) {
+    return "back_head";
   }
 
   // Forehead — strictly above the brow, front-facing, centred; excludes hair sides.
   if (
     z > L.depthFront * 0.45 &&
     y > L.yBrow &&
-    y < L.yCrown - 0.01 &&
+    y < L.yCrown &&
     Math.abs(x) < hw * 0.5
   ) {
     return "forehead";
   }
 
-  // Temples — lateral upper face between eye line and brow, in front of ear.
+  // Temples — lateral band between eye line and brow, around the ear.
   if (
     y > L.yEye - H * 0.02 &&
-    y < L.yBrow + H * 0.06 &&
-    Math.abs(x) > hw * 0.55 &&
-    z > -L.depthBack * 0.1 &&
-    z < L.depthFront * 0.65
+    y < L.yCrown &&
+    Math.abs(x) > hw * 0.5 &&
+    z > -L.depthBack * 0.3 &&
+    z < L.depthFront * 0.6
   ) {
     return x >= 0 ? "left_temple" : "right_temple";
   }
@@ -73,7 +73,7 @@ function classify(
   if (
     y < L.yCheek - H * 0.02 &&
     y > L.yChin + H * 0.08 &&
-    z > 0 &&
+    z > -L.depthBack * 0.15 &&
     Math.abs(x) > hw * 0.35 &&
     Math.abs(x) < hw * 0.88
   ) {
