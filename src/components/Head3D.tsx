@@ -22,15 +22,19 @@ function cssVar(name: string, fallback: string): string {
 
 function toThreeColor(css: string): THREE.Color {
   if (typeof document === "undefined") return new THREE.Color("#7aa2ff");
-  const el = document.createElement("div");
-  el.style.color = css;
-  document.body.appendChild(el);
-  const rgb = getComputedStyle(el).color;
-  document.body.removeChild(el);
-  const m = rgb.match(/rgba?\(([^)]+)\)/);
-  if (!m) return new THREE.Color("#7aa2ff");
-  const [r, g, b] = m[1].split(",").map((s) => parseFloat(s.trim()) / 255);
-  return new THREE.Color(r, g, b);
+  // Canvas 2D reliably normalises any CSS color (oklch, hsl, named…) into rgb().
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 1;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return new THREE.Color("#eef1f7");
+  ctx.fillStyle = "#000";
+  ctx.fillStyle = css;
+  const normalised = ctx.fillStyle as string; // "#rrggbb" or "rgba(...)"
+  ctx.fillRect(0, 0, 1, 1);
+  const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data;
+  const c = new THREE.Color(r / 255, g / 255, b / 255);
+  void normalised;
+  return c;
 }
 
 function useTokens() {
