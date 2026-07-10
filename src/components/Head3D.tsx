@@ -150,7 +150,7 @@ function buildRegionPatches(
   const yJawTop   = yTop - H * 0.38;
   const yChin     = yTop - H * 0.55;
   const yNeckTop  = yTop - H * 0.55;
-  const yNeckBot  = yTop - H * 0.78;
+  const yNeckBot  = yTop - H * 0.68;
 
   const zFrontPlane = W * 1.2;
   const zBackPlane  = -W * 1.2;
@@ -207,10 +207,10 @@ function buildRegionPatches(
     quads.push({
       id: side === 1 ? "left_jaw" : "right_jaw",
       pts: [
-        V(side * W * 0.14, yJawTop, zFrontPlane),
-        V(side * W * 0.52, yJawTop, zFrontPlane),
-        V(side * W * 0.40, yChin,   zFrontPlane),
-        V(side * W * 0.18, yChin,   zFrontPlane),
+        V(side * W * 0.22, yJawTop, zFrontPlane),
+        V(side * W * 0.62, yJawTop, zFrontPlane),
+        V(side * W * 0.50, yChin,   zFrontPlane),
+        V(side * W * 0.28, yChin,   zFrontPlane),
       ],
       normal: V(side * 0.35, 0, 1).normalize(),
     });
