@@ -282,8 +282,9 @@ function paintRegions(
     //    in front of the ears, on the side of the head.
     if (
       nSide > 0.4 &&
-      cy >= yJawTop + gap && cy <= yHairline - gap &&
-      ax >= xTempleIn
+      cy >= yBrow + gap && cy <= yHairline - gap &&
+      ax >= xTempleIn && ax <= xEarMin - gap &&
+      cz > -W * 0.15
     ) {
       (isLeft ? buckets.left_temple : buckets.right_temple).push(t);
       continue;
@@ -613,23 +614,6 @@ function HeadMesh({ selected, onToggle }: HeadContentProps) {
             selectedColor={tokens.selected}
             glowColor={tokens.glow}
           />
-        );
-      })}
-      {/* Always-visible outline of each selectable region */}
-      {HEAD_REGION_IDS.map((id) => {
-        const eg = built.regionEdges[id];
-        if (!eg) return null;
-        return (
-          <lineSegments key={`edge-${id}`} geometry={eg} renderOrder={3} raycast={() => null}>
-            <lineBasicMaterial
-              color={tokens.lineStrong}
-              transparent
-              opacity={0.9}
-              depthTest
-              polygonOffset
-              polygonOffsetFactor={-3}
-            />
-          </lineSegments>
         );
       })}
     </group>
