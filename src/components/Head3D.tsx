@@ -96,6 +96,12 @@ function buildHead(faceRaw: THREE.BufferGeometry): BuiltHead {
 
   /* ---------- 6. paint region submeshes ---------- */
   const regions = paintRegions(full, { yTop, yBot, yBrow, yJaw, yChin, xMax, zFront, zBack });
+  if (typeof window !== "undefined") {
+    for (const id of HEAD_REGION_IDS) {
+      // eslint-disable-next-line no-console
+      console.log("[Head3D] count", id, regions[id]?.attributes.position.count ?? 0);
+    }
+  }
 
   /* ---------- 7. boundary outlines for each region ---------- */
   const regionEdges: Record<HeadRegionId, THREE.BufferGeometry | null> = {
