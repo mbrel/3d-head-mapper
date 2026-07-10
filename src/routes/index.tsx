@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useState, useCallback } from "react";
 import { Head3D } from "@/components/Head3D";
+import { HeadModelPicker, useHeadModelChoice } from "@/components/HeadModelPicker";
 import {
   HEAD_REGION_IDS,
   HEAD_REGION_LABELS,
@@ -28,6 +29,7 @@ export const Route = createFileRoute("/")({
 
 function Index() {
   const [selected, setSelected] = useState<HeadRegionId[]>([]);
+  const { choice, pick, clear } = useHeadModelChoice();
 
   const toggle = useCallback((id: HeadRegionId) => {
     setSelected((prev) =>
@@ -59,10 +61,16 @@ function Index() {
                 "radial-gradient(60% 60% at 50% 45%, color-mix(in oklab, var(--head-selected) 6%, var(--background)) 0%, var(--background) 70%)",
             }}
           >
-            <Head3D selected={selected} onToggle={toggle} />
-            <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 text-[11px] uppercase tracking-[0.18em] text-muted-foreground">
-              drag to rotate
-            </div>
+            {choice ? (
+              <>
+                <Head3D selected={selected} onToggle={toggle} model={choice} />
+                <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 text-[11px] uppercase tracking-[0.18em] text-muted-foreground">
+                  drag to rotate
+                </div>
+              </>
+            ) : (
+              <HeadModelPicker onPick={pick} />
+            )}
           </div>
 
           <aside className="rounded-2xl border p-4">
@@ -107,6 +115,15 @@ function Index() {
                 className="mt-4 w-full rounded-md border px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-secondary"
               >
                 Clear
+              </button>
+            )}
+            {choice && (
+              <button
+                type="button"
+                onClick={clear}
+                className="mt-2 w-full text-[11px] uppercase tracking-[0.18em] text-muted-foreground hover:text-foreground"
+              >
+                Change model
               </button>
             )}
           </aside>
