@@ -1,25 +1,28 @@
-## Problem
+## Three small changes in `src/components/Head3D.tsx`
 
-The uv-space corner bevel I added masks samples on the discrete 18×18 grid. The quarter-circle boundary becomes stair-stepped (sawtooth) because it's cut along axis-aligned cells. That reintroduces exactly the jagged edges the earlier work removed — this time on the corner arcs.
+### 1. Neck quads end with a straight bottom line
 
-## Fix (only the edge geometry)
+The neck quads already have straight top and bottom edges in uv space, but the bottom projects onto the sloped shoulder area, which returns a jagged/angled bottom. Fix: raise the bottom of the neck quads so they end above the shoulder taper.
 
-Only `quadToSurfacePatch` in `src/components/Head3D.tsx` changes. No other function, region, colour, or behaviour touched.
+- Change `yNeckBot` from `yTop - H * 0.78` to `yTop - H * 0.68` (both left_neck and right_neck use it). This keeps the bottom edge on the cylindrical part of the neck, giving a clean straight bottom line after projection.
 
-Replace the "grid + corner mask" tessellation with a **rounded-rectangle polygon triangulation** in uv-space, then project each vertex to the surface with the existing two-sided raycast:
+### 2. Move left/right jaw more to the sides
 
-1. Build a smooth rounded-rectangle outline in uv space with radius `r = 0.12`:
-   - 4 straight edges between the 4 inset corner points, each sampled at the two endpoints only (straight edges stay perfectly straight).
-   - 4 quarter-circle arcs, each sampled with `K = 6` segments (24 arc points total), producing a clean smooth curve at every corner.
-2. Also generate an interior grid of sample points for the surface projection to follow the head curvature — the same 18×18 grid, but only keep interior points that lie strictly inside the rounded outline (with a small inset so no interior point sits on the arc).
-3. Triangulate: use a constrained fan/earcut from the outline + interior points. Simplest robust approach — for each interior grid cell fully inside the rounded shape emit two triangles as before; along the boundary, stitch interior cells to the nearest outline vertices using a fan, so the visible perimeter is exactly the smooth outline polygon (no stair-step).
-4. Project every uv point (outline + interior) to the surface via the existing two-sided raycaster; drop any vertex that misses, and skip triangles referencing a dropped vertex (same safety net).
+In the `left_jaw` / `right_jaw` quad, shift the four x-coordinates outward:
+- top-inner: `0.14 → 0.22`
+- top-outer: `0.52 → 0.62`
+- bottom-outer: `0.40 → 0.50`
+- bottom-inner: `0.18 → 0.28`
 
-Net effect:
-- Straight edges remain straight (2-vertex edges).
-- Corner arcs are smooth polylines (6 segments each) instead of stair-stepped grid cells.
-- Footprint, position, size, region IDs, hit logic, colours, and all other regions are unchanged.
+Anatomical position and shape preserved, just translated toward the ear.
 
-## Verification
+### 3. Show regions as thin outlines by default
 
-Rotate the head 360°: every region's perimeter shows straight edges between smoothly curved corners, with no sawtooth artefacts anywhere.
+Right now regions are fully transparent until hover/selected — users can't tell where to click. Add a thin outline for each region drawn from its patch geometry:
+
+- In `RegionMesh`, generate an outline once via `new THREE.EdgesGeometry(geometry, 1)` and render it as a sibling `<lineSegments>` inside the same `<mesh>` group.
+- Line uses `tokens.line` at low opacity (e.g. `0.35`), `renderOrder = 3`, and `raycast: () => null` so it doesn't interfere with hit testing.
+- On hover / selected the outline brightens (opacity `0.9`, colour `tokens.selected`) via the same `useFrame` loop that animates the fill.
+- No change to fill opacity behaviour (still 0 when idle) — the outline alone signals clickability.
+
+`EdgesGeometry(geom, 1)` on the projected patch produces the region's silhouette (perimeter) plus a few internal creases where the head curves sharply. That's acceptable and matches the "thin lines so users know where to click" ask. No other visual, colour, region, or logic changes.

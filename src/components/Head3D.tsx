@@ -150,7 +150,7 @@ function buildRegionPatches(
   const yJawTop   = yTop - H * 0.38;
   const yChin     = yTop - H * 0.55;
   const yNeckTop  = yTop - H * 0.55;
-  const yNeckBot  = yTop - H * 0.78;
+  const yNeckBot  = yTop - H * 0.68;
 
   const zFrontPlane = W * 1.2;
   const zBackPlane  = -W * 1.2;
@@ -207,10 +207,10 @@ function buildRegionPatches(
     quads.push({
       id: side === 1 ? "left_jaw" : "right_jaw",
       pts: [
-        V(side * W * 0.14, yJawTop, zFrontPlane),
-        V(side * W * 0.52, yJawTop, zFrontPlane),
-        V(side * W * 0.40, yChin,   zFrontPlane),
-        V(side * W * 0.18, yChin,   zFrontPlane),
+        V(side * W * 0.22, yJawTop, zFrontPlane),
+        V(side * W * 0.62, yJawTop, zFrontPlane),
+        V(side * W * 0.50, yChin,   zFrontPlane),
+        V(side * W * 0.28, yChin,   zFrontPlane),
       ],
       normal: V(side * 0.35, 0, 1).normalize(),
     });
@@ -350,52 +350,80 @@ type RegionMeshProps = {
   onToggle: (id: HeadRegionId) => void;
   selectedColor: THREE.Color;
   glowColor: THREE.Color;
+  lineColor: THREE.Color;
 };
 
-function RegionMesh({ id, geometry, selected, onToggle, selectedColor, glowColor }: RegionMeshProps) {
+function RegionMesh({ id, geometry, selected, onToggle, selectedColor, glowColor, lineColor }: RegionMeshProps) {
   const matRef = useRef<THREE.MeshBasicMaterial>(null);
+  const lineMatRef = useRef<THREE.LineBasicMaterial>(null);
   const [hovered, setHovered] = useState(false);
 
+  const outline = useMemo(
+    () => new THREE.EdgesGeometry(geometry, 30),
+    [geometry],
+  );
+  useEffect(() => () => outline.dispose(), [outline]);
+
   useFrame(({ clock }) => {
-    if (!matRef.current) return;
     const t = clock.getElapsedTime();
-    if (selected) {
-      const pulse = 0.5 + 0.5 * Math.sin(t * 2.2);
-      matRef.current.color.copy(selectedColor).lerp(glowColor, pulse * 0.55);
-      matRef.current.opacity = 0.55 + pulse * 0.2;
-    } else {
-      matRef.current.color.copy(selectedColor);
-      matRef.current.opacity = hovered ? 0.18 : 0.0;
+    if (matRef.current) {
+      if (selected) {
+        const pulse = 0.5 + 0.5 * Math.sin(t * 2.2);
+        matRef.current.color.copy(selectedColor).lerp(glowColor, pulse * 0.55);
+        matRef.current.opacity = 0.55 + pulse * 0.2;
+      } else {
+        matRef.current.color.copy(selectedColor);
+        matRef.current.opacity = hovered ? 0.18 : 0.0;
+      }
+    }
+    if (lineMatRef.current) {
+      if (selected || hovered) {
+        lineMatRef.current.color.copy(selectedColor);
+        lineMatRef.current.opacity = 0.9;
+      } else {
+        lineMatRef.current.color.copy(lineColor);
+        lineMatRef.current.opacity = 0.4;
+      }
     }
   });
 
   return (
-    <mesh
-      geometry={geometry}
-      onPointerOver={(e: ThreeEvent<PointerEvent>) => {
-        e.stopPropagation();
-        setHovered(true);
-        document.body.style.cursor = "pointer";
-      }}
-      onPointerOut={() => {
-        setHovered(false);
-        document.body.style.cursor = "";
-      }}
-      onClick={(e: ThreeEvent<MouseEvent>) => {
-        e.stopPropagation();
-        onToggle(id);
-      }}
-    >
-      <meshBasicMaterial
-        ref={matRef}
-        transparent
-        opacity={0}
-        side={THREE.DoubleSide}
-        depthWrite={false}
-        polygonOffset
-        polygonOffsetFactor={-2}
-      />
-    </mesh>
+    <group>
+      <mesh
+        geometry={geometry}
+        onPointerOver={(e: ThreeEvent<PointerEvent>) => {
+          e.stopPropagation();
+          setHovered(true);
+          document.body.style.cursor = "pointer";
+        }}
+        onPointerOut={() => {
+          setHovered(false);
+          document.body.style.cursor = "";
+        }}
+        onClick={(e: ThreeEvent<MouseEvent>) => {
+          e.stopPropagation();
+          onToggle(id);
+        }}
+      >
+        <meshBasicMaterial
+          ref={matRef}
+          transparent
+          opacity={0}
+          side={THREE.DoubleSide}
+          depthWrite={false}
+          polygonOffset
+          polygonOffsetFactor={-2}
+        />
+      </mesh>
+      <lineSegments geometry={outline} renderOrder={3} raycast={() => null}>
+        <lineBasicMaterial
+          ref={lineMatRef}
+          transparent
+          opacity={0.4}
+          depthWrite={false}
+        />
+      </lineSegments>
+    </group>
   );
 }
 
@@ -451,6 +479,7 @@ function HeadMesh({ selected, onToggle }: HeadContentProps) {
             onToggle={onToggle}
             selectedColor={tokens.selected}
             glowColor={tokens.glow}
+            lineColor={tokens.lineStrong}
           />
         );
       })}
