@@ -218,16 +218,21 @@ function buildRegionPatches(
 
   for (const side of [1, -1] as const) {
     const xInner = side * W * 0.05;
-    const xOuter = side * W * 0.32;
+    const xOuter = side * W * (side === 1 ? 0.32 : 0.22);
+    const zPlane = side === 1 ? zFrontPlane : W * 0.15;
+    const normal =
+      side === 1
+        ? V(side * 0.25, 0, 1).normalize()
+        : V(side * 0.7, 0, 0.7).normalize();
     quads.push({
       id: side === 1 ? "left_neck" : "right_neck",
       pts: [
-        V(side === 1 ? xInner : xOuter, yNeckBot, zFrontPlane),
-        V(side === 1 ? xOuter : xInner, yNeckBot, zFrontPlane),
-        V(side === 1 ? xOuter : xInner, yNeckTop, zFrontPlane),
-        V(side === 1 ? xInner : xOuter, yNeckTop, zFrontPlane),
+        V(side === 1 ? xInner : xOuter, yNeckBot, zPlane),
+        V(side === 1 ? xOuter : xInner, yNeckBot, zPlane),
+        V(side === 1 ? xOuter : xInner, yNeckTop, zPlane),
+        V(side === 1 ? xInner : xOuter, yNeckTop, zPlane),
       ],
-      normal: V(side * 0.25, 0, 1).normalize(),
+      normal,
     });
   }
 
@@ -250,7 +255,8 @@ function quadToSurfacePatch(
   const raycaster = new THREE.Raycaster();
   const invNormal = quad.normal.clone().negate();
   const originOffset = quad.normal.clone().multiplyScalar(3);
-  const grid: THREE.Vector3[] = new Array((N + 1) * (N + 1));
+  const grid: (THREE.Vector3 | null)[] = new Array((N + 1) * (N + 1));
+  const CORNER_R = 0.12;
 
   for (let j = 0; j <= N; j++) {
     const v = j / N;
@@ -258,23 +264,34 @@ function quadToSurfacePatch(
     const right = new THREE.Vector3().lerpVectors(p1, p2, v);
     for (let i = 0; i <= N; i++) {
       const u = i / N;
+      // Corner-rounding mask: clip a quarter-disc at each of the 4 corners.
+      const du = Math.min(u, 1 - u);
+      const dv = Math.min(v, 1 - v);
+      if (du < CORNER_R && dv < CORNER_R) {
+        const dx = CORNER_R - du;
+        const dy = CORNER_R - dv;
+        if (dx * dx + dy * dy > CORNER_R * CORNER_R) {
+          grid[j * (N + 1) + i] = null;
+          continue;
+        }
+      }
       const planar = new THREE.Vector3().lerpVectors(left, right, u);
       const origin = planar.clone().add(originOffset);
       raycaster.set(origin, invNormal);
       const hits = raycaster.intersectObject(surface, false);
-      let point: THREE.Vector3;
       if (hits.length > 0) {
         const h = hits[0];
-        point = h.point.clone();
+        const point = h.point.clone();
         if (h.face) {
           point.addScaledVector(h.face.normal, 0.006);
         } else {
           point.addScaledVector(quad.normal, 0.006);
         }
+        grid[j * (N + 1) + i] = point;
       } else {
-        point = planar;
+        // Drop samples that miss the mesh — no floating fallback polygons.
+        grid[j * (N + 1) + i] = null;
       }
-      grid[j * (N + 1) + i] = point;
     }
   }
 
@@ -285,8 +302,8 @@ function quadToSurfacePatch(
       const b = grid[j * (N + 1) + i + 1];
       const c = grid[(j + 1) * (N + 1) + i];
       const d = grid[(j + 1) * (N + 1) + i + 1];
-      positions.push(a.x, a.y, a.z, b.x, b.y, b.z, d.x, d.y, d.z);
-      positions.push(a.x, a.y, a.z, d.x, d.y, d.z, c.x, c.y, c.z);
+      if (a && b && d) positions.push(a.x, a.y, a.z, b.x, b.y, b.z, d.x, d.y, d.z);
+      if (a && d && c) positions.push(a.x, a.y, a.z, d.x, d.y, d.z, c.x, c.y, c.z);
     }
   }
 
@@ -423,7 +440,7 @@ function HeadMesh({ selected, onToggle }: HeadContentProps) {
     <group rotation={[0, 0, 0]}>
       {/* Silhouette fill — near-background, mostly to occlude far-side lines */}
       <mesh geometry={built.full} raycast={() => null}>
-        <meshBasicMaterial color={tokens.base} transparent opacity={0.12} depthWrite />
+        <meshBasicMaterial color={tokens.base} />
       </mesh>
       {/* Anatomical contour lines */}
       {edges && (
