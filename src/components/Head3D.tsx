@@ -113,6 +113,10 @@ function HeadMesh({ selected, onToggle, model }: HeadContentProps) {
   const profile: HeadProfile = model === "woman" ? WOMAN_PROFILE : MAN_PROFILE;
 
   const built = useMemo(() => buildProceduralHead(profile), [profile]);
+  const headEdges = useMemo(
+    () => new THREE.EdgesGeometry(built.combined, 18),
+    [built],
+  );
   const painted = useMemo(
     () => paintHeadRegions(built.head, built.neck, built.landmarks),
     [built],
@@ -123,22 +127,33 @@ function HeadMesh({ selected, onToggle, model }: HeadContentProps) {
       built.head.dispose();
       built.neck.dispose();
       built.combined.dispose();
+      headEdges.dispose();
       for (const g of Object.values(painted.regions)) g?.dispose();
       painted.boundaryLines?.dispose();
     };
-  }, [built, painted]);
+  }, [built, headEdges, painted]);
 
   return (
     <group rotation={[0, 0, 0]}>
-      {/* Soft sculpt pass — smooth shaded head + neck, no facets */}
+      {/* Soft base wash — barely-there silhouette */}
       <mesh geometry={built.combined} raycast={() => null} castShadow={false} receiveShadow={false}>
-        <meshStandardMaterial
+        <meshBasicMaterial
           color={tokens.base}
-          roughness={1}
-          metalness={0}
-          flatShading={false}
+          transparent
+          opacity={0.12}
+          side={THREE.DoubleSide}
+          depthWrite={false}
         />
       </mesh>
+      {/* Delicate line drawing of the head silhouette */}
+      <lineSegments geometry={headEdges} renderOrder={1} raycast={() => null}>
+        <lineBasicMaterial
+          color={tokens.line}
+          transparent
+          opacity={0.55}
+          depthWrite={false}
+        />
+      </lineSegments>
       {/* Delicate boundary lines between regions */}
       {painted.boundaryLines && (
         <lineSegments geometry={painted.boundaryLines} renderOrder={2} raycast={() => null}>
@@ -174,10 +189,6 @@ export function Head3D({ selected, onToggle, model }: HeadContentProps) {
   return (
     <div className="w-full h-full">
       <Canvas camera={{ position: [0, 0.1, 3.6], fov: 28 }} dpr={[1, 2]}>
-        <hemisphereLight args={["#ffffff", "#c9d3e6", 0.9]} />
-        <directionalLight position={[1.8, 2.5, 2.2]} intensity={0.7} />
-        <directionalLight position={[-2.2, 0.3, 1]} intensity={0.25} />
-        <directionalLight position={[0, 0.5, -2]} intensity={0.15} />
         <HeadMesh selected={selected} onToggle={onToggle} model={model} />
         <OrbitControls
           enablePan={false}
