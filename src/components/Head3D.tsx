@@ -45,7 +45,6 @@ function useTokens() {
 type BuiltHead = {
   full: THREE.BufferGeometry;                       // whole head+neck for base + edges
   regions: Record<HeadRegionId, THREE.BufferGeometry | null>;
-  regionEdges: Record<HeadRegionId, THREE.BufferGeometry | null>;
   bounds: { yTop: number; yBot: number; yBrow: number; yJaw: number; yChin: number; xMax: number };
 };
 
