@@ -1,75 +1,62 @@
+# Fix: precise anatomical region mapping
 
-## Goal
+Only `paintRegions` in `src/components/Head3D.tsx` changes. Model, style, interaction, colours, layout untouched.
 
-Replace the current segmented ellipsoid with a **recognisable 3D human head** (skull, forehead, temples, face, jaw, ears, back of head, neck), then paint the existing 9 headache regions onto the real surface of that mesh and re-apply the Vagalume line-drawn look.
+## What's wrong today
 
-Priority order (from the brief): anatomy first, correct region mapping second, 3D interactivity third, line style last.
+`paintRegions` classifies triangles by centroid position against a few Y/Z bands. That is why:
 
-## 1. Bring in a real head mesh
+- **Forehead** grabs the nose and upper cheeks (any front-facing triangle above the brow line, regardless of how far forward it sits).
+- **Jaw** grabs the chin, lips and lower nose (everything front-facing below the brow that isn't temple).
+- **Temples** creep onto the cheekbone and the ear.
+- **Crown / Back of head** appear as an outer "halo" because they live on the procedurally added cranium hemisphere and are the only regions painted there — so the cranium reads as a separate shell wrapping the face.
 
-- Source a permissively-licensed (CC0) anatomical human head GLB — a low/mid-poly stylised bust with head + neck, no hair cards. Candidates: Poly Haven / Sketchfab CC0 head scans, or the Khronos sample "MaleHead"-style asset. I'll pick one, verify the license page says CC0/public domain, and download it in-sandbox.
-- Upload the `.glb` via `lovable-assets` so it lives on the CDN, not in the repo. Reference it through a generated `.asset.json` pointer.
-- Load it with `useGLTF` from `@react-three/drei` (already installed). Normalise: center on origin, scale so head height ≈ 2 units, orient +Z forward / +Y up so region math is stable regardless of source model.
+## New mapping rules
 
-If the chosen model can't be verified CC0, I stop and ask you to either approve a different source or drop your own `.glb` into the project — I won't ship a model whose license I can't confirm.
+Switch from position-only bands to **position + surface normal + face-plane distance**, all computed per triangle in head-local space. This lets us exclude protruding features (nose, lips, chin tip, ear) from flat regions like forehead and jaw.
 
-## 2. Paint the 9 regions onto the actual mesh (once, at build/load time)
+Bounds recomputed from the merged mesh: `H = yTop − yBot`, `W = xMax`, face plane at `z = 0`.
 
-"Painted vertex groups" on a mesh we don't own means: for each vertex of the loaded head, decide which region (or none) it belongs to, based on its position in head-local space. This is done **once** after load, then cached.
+Anatomical thresholds (tuned to the actual composite mesh):
 
-Region assignment rules (head-local coords, +Y up, +Z forward):
+- `yHairline  = yTop − 0.18·H`   → above this on the front = scalp, not forehead
+- `yBrow      = yTop − 0.40·H`   → forehead lower bound
+- `yEyeLine   = yTop − 0.46·H`
+- `yMouth     = yTop − 0.68·H`
+- `yJawTop    = yTop − 0.78·H`
+- `yChin      = yTop − 0.90·H`   → below this = neck
+- `xTempleIn  = 0.45·W`          → inside this on X = central face, not temple
+- `xEarBand   = [0.78·W, 0.98·W]` at ear height = ear (excluded)
+- Normal helpers: `nFront = n·(+Z)`, `nSide = |n·(±X)|`, `nUp = n·(+Y)`
 
-- **crown** — top of skull, `y > 0.55·H`, behind the brow ridge
-- **forehead** — front upper face band above the brow, `z > 0`, `0.15·H < y < 0.55·H`, `|x| < 0.6·W`
-- **left_temple / right_temple** — side of skull between eye line and top of ear, split by `sign(x)`
-- **left_jaw / right_jaw** — lower face below the cheekbone line, front-facing, split by `sign(x)`. Explicitly excludes ears.
-- **back_head** — occiput, `z < 0`, above the neck line
-- **left_neck / right_neck** — vertices below the jawline / head–neck seam, split by `sign(x)`
-- **ears** — excluded from all regions (unselectable, but visible) so they don't get swallowed by temple/jaw
-- vertices that don't match any rule are unassigned (visible head surface, not selectable)
+Classification order (first match wins):
 
-The thresholds are tuned against the actual mesh's bounding box after normalisation, so they follow the anatomy rather than a sphere. Rules follow the **curvature and anatomy**, not horizontal/vertical bands — temples wrap the side, jaw hugs the lower face, back-of-head is a true occipital cap.
+1. **Neck (left/right)** — `cy < yChin` AND `nUp < 0.2` (excludes underside of jaw). Split by `sign(cx)`.
+2. **Crown** — `cy ≥ yHairline` AND `nUp > 0.35`. Top cap of the actual skull surface, not a floating dome.
+3. **Back of head** — `cz < −0.10·W` AND `cy ≥ yChin` AND not already crown. Occiput only; excludes neck.
+4. **Ears (excluded, unselectable)** — `|cx| ∈ xEarBand` AND `cy ∈ [yMouth, yEyeLine]` AND `nSide > 0.6`.
+5. **Temple (left/right)** — `cy ∈ [yEyeLine, yHairline]` AND `|cx| ≥ xTempleIn` AND `nSide > 0.45` AND not ear. Split by `sign(cx)`.
+6. **Forehead** — `cy ∈ [yBrow, yHairline]` AND `cz > 0` AND `nFront > 0.55` AND `|cx| < xTempleIn` AND triangle centroid within `0.35·W` of the face plane along the local surface (rejects nose bridge / brow ridge protrusion).
+7. **Jaw (left/right)** — `cy ∈ [yChin, yJawTop]` AND `cz > −0.05·W` AND `nFront > 0.35` AND `|cx| ≥ 0.15·W` (excludes chin centre, lips, mouth). Split by `sign(cx)`.
+8. Anything else (nose, lips, chin front, cheeks between mouth and eye, ear interior) → **unassigned**: visible surface, not selectable. This is the key change — we stop force-assigning every triangle.
 
-For each region I then build a dedicated `BufferGeometry` containing only the triangles whose 3 vertices all belong to that region. That gives me 9 real submeshes glued to the head surface — clickable via raycast, highlightable independently, following the contours exactly.
+## "Halo / outer shell" note
 
-## 3. Rendering & style
+There is no separate halo mesh in the code — the cranium hemisphere is merged into the single head geometry (`full`) and edges/base are drawn from that one mesh. What reads as a halo is that **only crown and back_head are currently painted onto the cranium half of the merged mesh**, so it visually detaches from the face when highlighted or hovered.
 
-Layered look, all sharing the same head geometry:
+The new rules fix this two ways:
+- Crown is constrained to `nUp > 0.35` so it sits as a scalp cap on the actual top surface, not the full rear dome.
+- Back-of-head is constrained by `cz < −0.10·W` and `cy ≥ yChin` so it hugs the occipital surface.
+- Nothing else about the geometry construction changes.
 
-1. **Base skin pass** — the head mesh with a very soft, near-background `meshBasicMaterial` (matte, no shading noise), so the silhouette reads as a head, not a shaded medical bust.
-2. **Contour lines** — Three.js `EdgesGeometry` on the head mesh with a low angle threshold (~18°), rendered as thin lines in `--head-line`. This traces the actual facial and skull contours (brow, nose bridge, jawline, ear rim, occiput) instead of latitude/longitude rings.
-3. **Region overlays** — the 9 painted submeshes rendered slightly offset along vertex normals (polygonOffset) with `--head-selected` fill + a subtle bloom-like additive glow when selected; invisible-but-hit-testable when unselected; faint tint on hover.
-4. **Neck** — same treatment; its geometry is already part of the GLB.
+If after implementation the cranium hemisphere itself still visually reads as a floating shell (independent of region selection), I'll flag it and ask before touching geometry — the brief says don't change the model.
 
-Palette and selected-state colours stay on the existing tokens (`--head-line`, `--head-line-strong`, `--head-selected`, `--head-selected-glow`) — no new colors introduced.
+## Files touched
 
-Removed from the current implementation:
-- `HeadWire` / `NeckWire` latitude+longitude ring generators
-- `SphereGeometry` / `CylinderGeometry` region patches
-- `REGION_PATCHES` spherical-coord table in `src/lib/headRegions.ts`
+- `src/components/Head3D.tsx` — rewrite `paintRegions` only. Signature, callers, rendering, edges, base mesh, `RegionMesh`, `Head3D` component all unchanged.
 
-## 4. Interaction (kept identical to today)
+Nothing else changes.
 
-- Same `HEAD_REGION_IDS`, same `HEAD_REGION_LABELS`, same toggle contract to `src/routes/index.tsx` — the sidebar and selection state don't change.
-- `OrbitControls` drag-to-rotate stays; polar clamps loosened slightly so back-of-head is reachable.
-- Click on a region submesh → toggle that region. Click on skin outside any region → no-op. Sidebar buttons still mirror the selection.
+## Verification
 
-## 5. Files touched
-
-- **New**: `src/assets/head.glb.asset.json` (CDN pointer from `lovable-assets create`)
-- **New**: `src/lib/paintHeadRegions.ts` — takes a loaded head mesh, returns `{ regionGeometries: Record<HeadRegionId, BufferGeometry>, contourGeometry }`. Pure function, memoised on the source geometry's uuid.
-- **Rewritten**: `src/components/Head3D.tsx` — loads the GLB via `useGLTF`, runs the painter, renders base + contour + region layers, wires clicks.
-- **Trimmed**: `src/lib/headRegions.ts` — keep `HEAD_REGION_IDS`, `HeadRegionId`, `HEAD_REGION_LABELS`; delete the sphere/cylinder patch table and scale/radius constants (no longer meaningful).
-- **Unchanged**: `src/routes/index.tsx`, `src/styles.css` tokens, sidebar, route metadata.
-
-## 6. Verification before I hand it back
-
-- Screenshot the head via Playwright from front, 3/4, side and back at 1280×1800 and confirm it reads as a human head at each angle.
-- Click each of the 9 regions in the 3D view and confirm the correct sidebar entry lights up, and vice versa.
-- Confirm ears are visible but not accidentally selectable.
-- Build passes (`bun run build`).
-
-## Open items I'll decide as I go (not blocking)
-
-- Exact CC0 model — I'll pick the cleanest low-poly bust I can license-verify; if none pass, I'll stop and ask.
-- Whether to add a very faint rim light for silhouette readability — only if the flat pass looks muddy.
+Playwright at 1280×1800: front, 3/4, side, back, top. For each of the 9 regions, click in the sidebar and screenshot; confirm highlight stays inside the anatomical area described above and nose/lips/cheeks/ears never light up.
