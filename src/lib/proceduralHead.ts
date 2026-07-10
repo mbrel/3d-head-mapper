@@ -146,31 +146,31 @@ export function buildProceduralHead(profile: HeadProfile): BuiltHead {
     const nose = gauss(x, y - noseCenterY, 0, width * 0.09, height * 0.22, 1)
                  * (z > depthFront * 0.5 ? 1 : 0);
     const noseTipBoost = gauss(x, y - noseBotY * 0.6, 0, width * 0.06, height * 0.08, 1);
-    const dzNose = 0.09 * nose + 0.05 * noseTipBoost;
+    const dzNose = 0.14 * nose + 0.08 * noseTipBoost;
 
     // Eye sockets: two dips left/right of the nose, at eye line.
     const eyeY = height * 0.18;
     const eyeX = width * 0.28;
     const eyeL = gauss(x - eyeX, y - eyeY, 0, width * 0.13, height * 0.06, 1);
     const eyeR = gauss(x + eyeX, y - eyeY, 0, width * 0.13, height * 0.06, 1);
-    const dzEye = -0.05 * (eyeL + eyeR);
+    const dzEye = -0.075 * (eyeL + eyeR);
 
     // Cheekbones: soft outward bumps below eyes.
     const cheekY = -height * 0.02;
     const cheekX = width * 0.42;
     const chL = gauss(x - cheekX, y - cheekY, 0, width * 0.22, height * 0.14, 1);
     const chR = gauss(x + cheekX, y - cheekY, 0, width * 0.22, height * 0.14, 1);
-    const dzCheek = 0.025 * (chL + chR);
+    const dzCheek = 0.04 * (chL + chR);
 
     // Chin: gentle forward push at chin centre.
     const chinY = -height * 0.55;
     const chin = gauss(x, y - chinY, 0, width * 0.18, height * 0.16, 1);
-    const dzChin = 0.03 * chin;
+    const dzChin = 0.045 * chin;
 
     // Mouth line: subtle inward crease.
     const mouthY = -height * 0.28;
     const mouth = gauss(x, y - mouthY, 0, width * 0.28, height * 0.03, 1);
-    const dzMouth = -0.012 * mouth;
+    const dzMouth = -0.02 * mouth;
 
     pos2.setXYZ(i, x, y, z + dzNose + dzEye + dzCheek + dzChin + dzMouth);
   }
