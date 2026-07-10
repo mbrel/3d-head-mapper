@@ -1,51 +1,22 @@
 import { useMemo, useRef, useState, useEffect, Suspense } from "react";
-import { Canvas, useFrame, useLoader, type ThreeEvent } from "@react-three/fiber";
+import { Canvas, useLoader, type ThreeEvent } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import headUrl from "@/assets/head.glb?url";
 import { HEAD_REGION_IDS, type HeadRegionId } from "@/lib/headRegions";
 
-/* ---------- colour tokens ---------- */
+/* ---------- fixed colours (per spec) ---------- */
 
-function cssVar(name: string, fallback: string): string {
-  if (typeof window === "undefined") return fallback;
-  const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-  return v || fallback;
-}
-
-function toThreeColor(css: string): THREE.Color {
-  if (typeof document === "undefined") return new THREE.Color("#7aa2ff");
-  const el = document.createElement("div");
-  el.style.color = css;
-  document.body.appendChild(el);
-  const rgb = getComputedStyle(el).color;
-  document.body.removeChild(el);
-  const m = rgb.match(/rgba?\(([^)]+)\)/);
-  if (!m) return new THREE.Color("#7aa2ff");
-  const [r, g, b] = m[1].split(",").map((s) => parseFloat(s.trim()) / 255);
-  return new THREE.Color(r, g, b);
-}
-
-function useTokens() {
-  return useMemo(
-    () => ({
-      line: toThreeColor(cssVar("--head-line", "oklch(0.72 0.03 255)")),
-      lineStrong: toThreeColor(cssVar("--head-line-strong", "oklch(0.55 0.04 255)")),
-      base: toThreeColor(cssVar("--surface", "oklch(0.94 0.015 255)")),
-      selected: toThreeColor(cssVar("--head-selected", "oklch(0.66 0.19 258)")),
-      glow: toThreeColor(cssVar("--head-selected-glow", "oklch(0.78 0.16 258)")),
-    }),
-    [],
-  );
-}
+const HOVER_COLOR = new THREE.Color("#DCE8FE");
+const SELECTED_COLOR = new THREE.Color("#4F86F7");
+const HEAD_FILL = new THREE.Color("#FFFFFF");
 
 /* ---------- build the full head geometry ---------- */
 
 type BuiltHead = {
-  full: THREE.BufferGeometry;                       // whole head+neck for base + edges
+  full: THREE.BufferGeometry;                       // whole head+neck silhouette
   regions: Record<HeadRegionId, THREE.BufferGeometry | null>;
-  regionEdges: Record<HeadRegionId, THREE.BufferGeometry | null>;
   bounds: { yTop: number; yBot: number; yBrow: number; yJaw: number; yChin: number; xMax: number };
 };
 
@@ -94,24 +65,12 @@ function buildHead(faceRaw: THREE.BufferGeometry): BuiltHead {
   const full = mergePositions(parts);
   full.computeVertexNormals();
 
-  /* ---------- 6. paint region submeshes ---------- */
+  /* ---------- 6. paint region submeshes (with soft-alpha border ring) ---------- */
   const regions = paintRegions(full, { yTop, yBot, yBrow, yJaw, yChin, xMax, zFront, zBack });
-
-  /* ---------- 7. boundary outlines for each region ---------- */
-  const regionEdges: Record<HeadRegionId, THREE.BufferGeometry | null> = {
-    forehead: null, left_temple: null, right_temple: null, left_jaw: null,
-    right_jaw: null, left_neck: null, right_neck: null, crown: null, back_head: null,
-  };
-  const surfaceMesh = new THREE.Mesh(full);
-  for (const id of HEAD_REGION_IDS) {
-    const g = regions[id];
-    if (g) regionEdges[id] = boundaryEdges(g, surfaceMesh);
-  }
 
   return {
     full,
     regions,
-    regionEdges,
     bounds: { yTop, yBot, yBrow, yJaw, yChin, xMax },
   };
 }
