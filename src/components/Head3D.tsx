@@ -14,37 +14,29 @@ import type { HeadModelChoice } from "@/components/HeadModelPicker";
 
 /* ---------- colour tokens ---------- */
 
-function cssVar(name: string, fallback: string): string {
-  if (typeof window === "undefined") return fallback;
-  const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-  return v || fallback;
-}
-
-function toThreeColor(css: string): THREE.Color {
-  if (typeof document === "undefined") return new THREE.Color("#7aa2ff");
-  // Canvas 2D reliably normalises any CSS color (oklch, hsl, named…) into rgb().
-  const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = 1;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return new THREE.Color("#eef1f7");
-  ctx.fillStyle = "#000";
-  ctx.fillStyle = css;
-  const normalised = ctx.fillStyle as string; // "#rrggbb" or "rgba(...)"
-  ctx.fillRect(0, 0, 1, 1);
-  const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data;
-  const c = new THREE.Color(r / 255, g / 255, b / 255);
-  void normalised;
-  return c;
-}
+/**
+ * Palette values are mirrored from the same oklch tokens defined in
+ * src/styles.css (--surface, --head-line, --head-selected, --head-selected-glow).
+ * They're hardcoded here as sRGB hex because Three's WebGL pipeline can't
+ * consume oklch strings directly, and the browser's canvas/CSS bridge for
+ * oklch is inconsistent across engines.
+ */
+const PALETTE = {
+  base: "#e6ebf3",         // --surface: oklch(0.94 0.015 255)
+  line: "#a3b0c9",         // --head-line: oklch(0.72 0.03 255)
+  lineStrong: "#6f7d97",   // --head-line-strong: oklch(0.55 0.04 255)
+  selected: "#5e83f3",     // --head-selected: oklch(0.66 0.19 258)
+  glow: "#8fa9f7",         // --head-selected-glow: oklch(0.78 0.16 258)
+} as const;
 
 function useTokens() {
   return useMemo(
     () => ({
-      line: toThreeColor(cssVar("--head-line", "oklch(0.72 0.03 255)")),
-      lineStrong: toThreeColor(cssVar("--head-line-strong", "oklch(0.55 0.04 255)")),
-      base: toThreeColor(cssVar("--surface", "oklch(0.94 0.015 255)")),
-      selected: toThreeColor(cssVar("--head-selected", "oklch(0.66 0.19 258)")),
-      glow: toThreeColor(cssVar("--head-selected-glow", "oklch(0.78 0.16 258)")),
+      line: new THREE.Color(PALETTE.line),
+      lineStrong: new THREE.Color(PALETTE.lineStrong),
+      base: new THREE.Color(PALETTE.base),
+      selected: new THREE.Color(PALETTE.selected),
+      glow: new THREE.Color(PALETTE.glow),
     }),
     [],
   );
