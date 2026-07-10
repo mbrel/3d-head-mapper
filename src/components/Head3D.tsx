@@ -45,7 +45,6 @@ function useTokens() {
 type BuiltHead = {
   full: THREE.BufferGeometry;                       // whole head+neck for base + edges
   regions: Record<HeadRegionId, THREE.BufferGeometry | null>;
-  regionEdges: Record<HeadRegionId, THREE.BufferGeometry | null>;
   bounds: { yTop: number; yBot: number; yBrow: number; yJaw: number; yChin: number; xMax: number };
 };
 
@@ -94,24 +93,13 @@ function buildHead(faceRaw: THREE.BufferGeometry): BuiltHead {
   const full = mergePositions(parts);
   full.computeVertexNormals();
 
-  /* ---------- 6. paint region submeshes ---------- */
-  const regions = paintRegions(full, { yTop, yBot, yBrow, yJaw, yChin, xMax, zFront, zBack });
-
-  /* ---------- 7. boundary outlines for each region ---------- */
-  const regionEdges: Record<HeadRegionId, THREE.BufferGeometry | null> = {
-    forehead: null, left_temple: null, right_temple: null, left_jaw: null,
-    right_jaw: null, left_neck: null, right_neck: null, crown: null, back_head: null,
-  };
+  /* ---------- 6. build clean polygonal region patches ---------- */
   const surfaceMesh = new THREE.Mesh(full);
-  for (const id of HEAD_REGION_IDS) {
-    const g = regions[id];
-    if (g) regionEdges[id] = boundaryEdges(g, surfaceMesh);
-  }
+  const regions = buildRegionPatches(surfaceMesh, { yTop, yBot, xMax, zFront, zBack });
 
   return {
     full,
     regions,
-    regionEdges,
     bounds: { yTop, yBot, yBrow, yJaw, yChin, xMax },
   };
 }
@@ -137,278 +125,174 @@ function mergePositions(geoms: THREE.BufferGeometry[]): THREE.BufferGeometry {
 }
 
 /**
- * Assign every triangle of the merged head to one region (or none) based on
- * the position of its centroid in head-local coords. Follows anatomy, not
- * simple horizontal/vertical bands.
+ * Define each region as a clean quad in an anatomically natural projection
+ * plane (front, side, top or back), then project onto the actual head
+ * surface as a subdivided grid. The four quad corners define intentional
+ * straight or diagonal boundaries — no sawteeth, no spikes from the mesh.
  */
-function paintRegions(
-  geom: THREE.BufferGeometry,
-  b: { yTop: number; yBot: number; yBrow: number; yJaw: number; yChin: number; xMax: number; zFront: number; zBack: number },
+type RegionQuad = {
+  id: HeadRegionId;
+  pts: [THREE.Vector3, THREE.Vector3, THREE.Vector3, THREE.Vector3];
+  normal: THREE.Vector3;
+};
+
+function buildRegionPatches(
+  surface: THREE.Mesh,
+  b: { yTop: number; yBot: number; xMax: number; zFront: number; zBack: number },
 ): Record<HeadRegionId, THREE.BufferGeometry | null> {
-  const pos = geom.attributes.position.array as Float32Array;
-  const nrm = geom.attributes.normal.array as Float32Array;
-  const triCount = pos.length / 9;
+  const yTop = b.yTop;
+  const H = yTop - b.yBot;
+  const W = b.xMax;
 
-  const buckets: Record<HeadRegionId, number[]> = {
-    forehead: [], left_temple: [], right_temple: [], left_jaw: [], right_jaw: [],
-    left_neck: [], right_neck: [], crown: [], back_head: [],
-  };
-
-  // Bounds come from the loaded head mesh (crown at yTop, chin/neck stub at
-  // yBot). Composite adds a cranium sphere just above yTop and a neck
-  // cylinder just below yBot.
-  const yTop      = b.yTop;
-  const yBot      = b.yBot;
-  const H         = yTop - yBot;
-  const W         = b.xMax;
-  const gap       = H * 0.012;
-  // The loaded model is a full bust: head + neck + shoulders. Anatomy is
-  // measured as fractions of the full model height H, then anchored to yTop.
-  const yCrownBot = yTop - H * 0.06;   // top cap of the loaded head
+  const yCrownBot = yTop - H * 0.06;
   const yHairline = yTop - H * 0.12;
-  const yBrow     = yTop - H * 0.24;   // eyebrows
-  const yJawTop   = yTop - H * 0.38;   // cheekbones / top of jaw
-  const yChin     = yTop - H * 0.55;   // bottom of chin
-  const yNeckTop  = yTop - H * 0.55;   // below chin
-  const yNeckBot  = yTop - H * 0.78;   // where the neck meets the shoulders
-  const xForeheadMax = W * 0.30;
-  const xTempleIn = W * 0.28;
-  const xEarMin   = W * 0.68;
-  const xEarMax   = W * 0.99;
-  const yEarLo    = yTop - H * 0.42;
-  const yEarHi    = yTop - H * 0.24;
+  const yBrow     = yTop - H * 0.24;
+  const yJawTop   = yTop - H * 0.38;
+  const yChin     = yTop - H * 0.55;
+  const yNeckTop  = yTop - H * 0.55;
+  const yNeckBot  = yTop - H * 0.78;
 
-  for (let t = 0; t < triCount; t++) {
-    const i0 = t * 9;
-    const cx = (pos[i0]     + pos[i0 + 3] + pos[i0 + 6]) / 3;
-    const cy = (pos[i0 + 1] + pos[i0 + 4] + pos[i0 + 7]) / 3;
-    const cz = (pos[i0 + 2] + pos[i0 + 5] + pos[i0 + 8]) / 3;
-    const nx = (nrm[i0]     + nrm[i0 + 3] + nrm[i0 + 6]) / 3;
-    const ny = (nrm[i0 + 1] + nrm[i0 + 4] + nrm[i0 + 7]) / 3;
-    const nz = (nrm[i0 + 2] + nrm[i0 + 5] + nrm[i0 + 8]) / 3;
-    const nLen = Math.hypot(nx, ny, nz) || 1;
-    const nFront = nz / nLen;
-    const nUp    = ny / nLen;
-    const nSide  = Math.abs(nx) / nLen;
-    const isLeft = cx >= 0;
-    const ax = Math.abs(cx);
+  const zFrontPlane = W * 1.2;
+  const zBackPlane  = -W * 1.2;
+  const yAbove = yTop + H * 0.10;
+  const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 
-    // 0. Ears — excluded from all regions.
-    if (ax >= xEarMin && ax <= xEarMax && cy >= yEarLo && cy <= yEarHi && nSide > 0.55) {
-      continue;
-    }
+  const quads: RegionQuad[] = [
+    {
+      id: "forehead",
+      pts: [
+        V(-W * 0.28, yBrow,     zFrontPlane),
+        V( W * 0.28, yBrow,     zFrontPlane),
+        V( W * 0.28, yHairline, zFrontPlane),
+        V(-W * 0.28, yHairline, zFrontPlane),
+      ],
+      normal: V(0, 0, 1),
+    },
+    {
+      id: "crown",
+      pts: [
+        V(-W * 0.32, yAbove,  W * 0.30),
+        V( W * 0.32, yAbove,  W * 0.30),
+        V( W * 0.32, yAbove, -W * 0.30),
+        V(-W * 0.32, yAbove, -W * 0.30),
+      ],
+      normal: V(0, 1, 0),
+    },
+    {
+      id: "back_head",
+      pts: [
+        V( W * 0.34, yJawTop,   zBackPlane),
+        V(-W * 0.34, yJawTop,   zBackPlane),
+        V(-W * 0.34, yCrownBot, zBackPlane),
+        V( W * 0.34, yCrownBot, zBackPlane),
+      ],
+      normal: V(0, 0, -1),
+    },
+  ];
 
-    // 1. Crown — top cap (upper cranium sphere).
-    if (cy > yCrownBot && nUp > 0.7) {
-      buckets.crown.push(t);
-      continue;
-    }
+  for (const side of [1, -1] as const) {
+    quads.push({
+      id: side === 1 ? "left_temple" : "right_temple",
+      pts: [
+        V(side * W * 0.85, yBrow,     -W * 0.05),
+        V(side * W * 0.85, yBrow,      W * 0.30),
+        V(side * W * 0.85, yHairline,  W * 0.22),
+        V(side * W * 0.85, yHairline, -W * 0.10),
+      ],
+      normal: V(side, 0, 0),
+    });
+  }
 
-    // 2. Back of head — rear cranium from crown down to skull base.
-    if (
-      cz < -W * 0.05 && nFront < -0.15 &&
-      cy > yJawTop + gap
-    ) {
-      buckets.back_head.push(t);
-      continue;
-    }
+  for (const side of [1, -1] as const) {
+    quads.push({
+      id: side === 1 ? "left_jaw" : "right_jaw",
+      pts: [
+        V(side * W * 0.14, yJawTop, zFrontPlane),
+        V(side * W * 0.52, yJawTop, zFrontPlane),
+        V(side * W * 0.40, yChin,   zFrontPlane),
+        V(side * W * 0.18, yChin,   zFrontPlane),
+      ],
+      normal: V(side * 0.35, 0, 1).normalize(),
+    });
+  }
 
-    // 3. Forehead — front-centre band, top of the face.
-    if (
-      nFront > 0.5 &&
-      cy >= yBrow + gap && cy <= yHairline - gap &&
-      ax < xForeheadMax - gap
-    ) {
-      buckets.forehead.push(t);
-      continue;
-    }
-
-    // 4. Temples — lateral strip from below hairline to top of jaw,
-    //    in front of the ears, on the side of the head.
-    if (
-      nSide > 0.5 &&
-      cy >= yBrow - H * 0.02 && cy <= yHairline &&
-      ax >= xTempleIn && ax <= xEarMin &&
-      cz >= -W * 0.05 && cz <= W * 0.4
-    ) {
-      (isLeft ? buckets.left_temple : buckets.right_temple).push(t);
-      continue;
-    }
-
-    // 5. Jaw — lower-lateral face (cheek + jawbone), face-forward only,
-    //    excluding lips/chin centre and staying above the chin.
-    if (
-      nFront > 0.25 &&
-      cy >= yChin + gap && cy <= yJawTop - gap &&
-      ax >= W * 0.14 && ax <= W * 0.55 &&
-      cz > -W * 0.05
-    ) {
-      (isLeft ? buckets.left_jaw : buckets.right_jaw).push(t);
-      continue;
-    }
-
-    // 6. Neck — front/side of the neck below the chin, above the shoulders.
-    if (
-      cy <= yNeckTop && cy >= yNeckBot &&
-      ax > W * 0.03 && ax < W * 0.35 &&
-      cz > -W * 0.15
-    ) {
-      (isLeft ? buckets.left_neck : buckets.right_neck).push(t);
-      continue;
-    }
-
-    // Anything else (nose, lips, chin front, cheeks, ear interior) is visible
-    // but not selectable.
+  for (const side of [1, -1] as const) {
+    quads.push({
+      id: side === 1 ? "left_neck" : "right_neck",
+      pts: [
+        V(side * W * 0.05, yNeckBot, zFrontPlane),
+        V(side * W * 0.32, yNeckBot, zFrontPlane),
+        V(side * W * 0.32, yNeckTop, zFrontPlane),
+        V(side * W * 0.05, yNeckTop, zFrontPlane),
+      ],
+      normal: V(side * 0.25, 0, 1).normalize(),
+    });
   }
 
   const out: Record<HeadRegionId, THREE.BufferGeometry | null> = {
     forehead: null, left_temple: null, right_temple: null, left_jaw: null,
     right_jaw: null, left_neck: null, right_neck: null, crown: null, back_head: null,
   };
-  for (const id of HEAD_REGION_IDS) {
-    const tris = buckets[id];
-    if (tris.length === 0) continue;
-    const positions = new Float32Array(tris.length * 9);
-    const normals = new Float32Array(tris.length * 9);
-    for (let k = 0; k < tris.length; k++) {
-      const src = tris[k] * 9;
-      for (let j = 0; j < 9; j++) {
-        positions[k * 9 + j] = pos[src + j];
-        normals[k * 9 + j] = nrm[src + j];
-      }
-    }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-    g.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
-    out[id] = g;
+  for (const q of quads) {
+    out[q.id] = quadToSurfacePatch(q, surface);
   }
   return out;
 }
 
-/**
- * Compute the boundary edge loop of a non-indexed triangle patch. Any edge
- * that appears in exactly one triangle of the patch is a boundary edge.
- * Returns a BufferGeometry suitable for THREE.LineSegments.
- */
-function boundaryEdges(
-  patch: THREE.BufferGeometry,
+function quadToSurfacePatch(
+  quad: RegionQuad,
   surface: THREE.Mesh,
-): THREE.BufferGeometry {
-  const p = patch.attributes.position.array as Float32Array;
-  const triCount = p.length / 9;
-  // Quantize vertices so shared edges match despite float noise.
-  const q = 1e4;
-  const key = (x: number, y: number, z: number) =>
-    `${Math.round(x * q)},${Math.round(y * q)},${Math.round(z * q)}`;
-  type V3 = [number, number, number];
-  const vertPos = new Map<string, V3>();
-  const edgeCount = new Map<string, number>();
-  const edgeEnds = new Map<string, [string, string]>();
-  const addEdge = (a: V3, b: V3) => {
-    const ka = key(a[0], a[1], a[2]);
-    const kb = key(b[0], b[1], b[2]);
-    vertPos.set(ka, a);
-    vertPos.set(kb, b);
-    const k = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
-    edgeCount.set(k, (edgeCount.get(k) ?? 0) + 1);
-    if (!edgeEnds.has(k)) edgeEnds.set(k, [ka, kb]);
-  };
-  for (let t = 0; t < triCount; t++) {
-    const o = t * 9;
-    const A: V3 = [p[o], p[o + 1], p[o + 2]];
-    const B: V3 = [p[o + 3], p[o + 4], p[o + 5]];
-    const C: V3 = [p[o + 6], p[o + 7], p[o + 8]];
-    addEdge(A, B);
-    addEdge(B, C);
-    addEdge(C, A);
-  }
-
-  // Build adjacency graph from boundary edges only.
-  const adj = new Map<string, string[]>();
-  for (const [k, n] of edgeCount) {
-    if (n !== 1) continue;
-    const [ka, kb] = edgeEnds.get(k)!;
-    (adj.get(ka) ?? adj.set(ka, []).get(ka)!).push(kb);
-    (adj.get(kb) ?? adj.set(kb, []).get(kb)!).push(ka);
-  }
-
-  // Chain boundary edges into ordered polylines (may be open or closed).
-  const visited = new Set<string>();
-  const chains: { pts: V3[]; closed: boolean }[] = [];
-  for (const start of adj.keys()) {
-    if (visited.has(start)) continue;
-    const keys: string[] = [];
-    let prev: string | null = null;
-    let cur: string | null = start;
-    let guard = 0;
-    while (cur && !visited.has(cur) && guard++ < 200000) {
-      visited.add(cur);
-      keys.push(cur);
-      const next: string | undefined = (adj.get(cur) ?? []).find(
-        (n) => n !== prev && !visited.has(n),
-      );
-      prev = cur;
-      cur = next ?? null;
-    }
-    if (keys.length < 4) continue;
-    // Closed if the last vertex is adjacent to the start vertex.
-    const closed = (adj.get(keys[keys.length - 1]) ?? []).includes(keys[0]);
-    chains.push({ pts: keys.map((k) => vertPos.get(k)!), closed });
-  }
-
-  // Chaikin corner-cutting, 2 iterations, closed loops.
-  const chaikin = (pts: V3[], closed: boolean): V3[] => {
-    const out: V3[] = [];
-    const n = pts.length;
-    if (n < 2) return pts;
-    if (!closed) out.push(pts[0]);
-    const last = closed ? n : n - 1;
-    for (let i = 0; i < last; i++) {
-      const a = pts[i];
-      const b = pts[(i + 1) % n];
-      out.push([a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25, a[2] * 0.75 + b[2] * 0.25]);
-      out.push([a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75, a[2] * 0.25 + b[2] * 0.75]);
-    }
-    if (!closed) out.push(pts[n - 1]);
-    return out;
-  };
-
-  // Snap each smoothed vertex back onto the head surface by raycasting from
-  // outside toward the head centre through the point.
+): THREE.BufferGeometry | null {
+  const N = 18;
+  const [p0, p1, p2, p3] = quad.pts;
   const raycaster = new THREE.Raycaster();
-  const centre = new THREE.Vector3(0, 0, 0);
-  const snap = (v: V3): V3 => {
-    const p = new THREE.Vector3(v[0], v[1], v[2]);
-    const dir = p.clone().sub(centre).normalize();
-    const origin = p.clone().add(dir.clone().multiplyScalar(2));
-    raycaster.set(origin, dir.clone().negate());
-    const hits = raycaster.intersectObject(surface, false);
-    if (hits.length > 0) {
-      const h = hits[0].point;
-      return [h.x, h.y, h.z];
-    }
-    return v;
-  };
+  const invNormal = quad.normal.clone().negate();
+  const originOffset = quad.normal.clone().multiplyScalar(3);
+  const grid: THREE.Vector3[] = new Array((N + 1) * (N + 1));
 
-  const segs: number[] = [];
-  const MAX_SEG = 0.12; // world units; drop long jumps across mesh gaps
-  for (const chain of chains) {
-    let pts = chaikin(chaikin(chain.pts, chain.closed), chain.closed);
-    pts = pts.map(snap);
-    const n = pts.length;
-    const last = chain.closed ? n : n - 1;
-    for (let i = 0; i < last; i++) {
-      const a = pts[i];
-      const b = pts[(i + 1) % n];
-      const dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2];
-      if (dx * dx + dy * dy + dz * dz > MAX_SEG * MAX_SEG) continue;
-      segs.push(a[0], a[1], a[2], b[0], b[1], b[2]);
+  for (let j = 0; j <= N; j++) {
+    const v = j / N;
+    const left  = new THREE.Vector3().lerpVectors(p0, p3, v);
+    const right = new THREE.Vector3().lerpVectors(p1, p2, v);
+    for (let i = 0; i <= N; i++) {
+      const u = i / N;
+      const planar = new THREE.Vector3().lerpVectors(left, right, u);
+      const origin = planar.clone().add(originOffset);
+      raycaster.set(origin, invNormal);
+      const hits = raycaster.intersectObject(surface, false);
+      let point: THREE.Vector3;
+      if (hits.length > 0) {
+        const h = hits[0];
+        point = h.point.clone();
+        if (h.face) {
+          point.addScaledVector(h.face.normal, 0.006);
+        } else {
+          point.addScaledVector(quad.normal, 0.006);
+        }
+      } else {
+        point = planar;
+      }
+      grid[j * (N + 1) + i] = point;
     }
   }
 
-  const geom = new THREE.BufferGeometry();
-  geom.setAttribute("position", new THREE.BufferAttribute(new Float32Array(segs), 3));
-  return geom;
+  const positions: number[] = [];
+  for (let j = 0; j < N; j++) {
+    for (let i = 0; i < N; i++) {
+      const a = grid[j * (N + 1) + i];
+      const b = grid[j * (N + 1) + i + 1];
+      const c = grid[(j + 1) * (N + 1) + i];
+      const d = grid[(j + 1) * (N + 1) + i + 1];
+      positions.push(a.x, a.y, a.z, b.x, b.y, b.z, d.x, d.y, d.z);
+      positions.push(a.x, a.y, a.z, d.x, d.y, d.z, c.x, c.y, c.z);
+    }
+  }
+
+  if (positions.length === 0) return null;
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(positions), 3));
+  g.computeVertexNormals();
+  return g;
 }
 
 /* ---------- React components ---------- */
@@ -527,7 +411,6 @@ function HeadMesh({ selected, onToggle }: HeadContentProps) {
       if (built) {
         built.full.dispose();
         for (const g of Object.values(built.regions)) g?.dispose();
-        for (const g of Object.values(built.regionEdges)) g?.dispose();
       }
     };
   }, [built, edges]);
