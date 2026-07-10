@@ -156,9 +156,10 @@ function buildHead(faceRaw: THREE.BufferGeometry): BuiltHead {
     forehead: null, left_temple: null, right_temple: null, left_jaw: null,
     right_jaw: null, left_neck: null, right_neck: null, crown: null, back_head: null,
   };
+  const surfaceMesh = new THREE.Mesh(full);
   for (const id of HEAD_REGION_IDS) {
     const g = regions[id];
-    if (g) regionEdges[id] = boundaryEdges(g);
+    if (g) regionEdges[id] = boundaryEdges(g, surfaceMesh);
   }
 
   return {
@@ -207,22 +208,30 @@ function paintRegions(
     left_neck: [], right_neck: [], crown: [], back_head: [],
   };
 
-  // Anatomical thresholds against the actual composite mesh bounds.
-  const yTop = b.yTop;
-  const yBot = b.yBot;
-  const H = yTop - yBot;
-  const W = b.xMax;
-  const gap = H * 0.015;                     // ~1.5% gap between neighbouring regions
-  const yHairline = yTop - H * 0.18;
-  const yBrow     = yTop - H * 0.40;
-  const yEyeLine  = yTop - H * 0.46;
-  const yMouth    = yTop - H * 0.68;
-  const yJawTop   = yTop - H * 0.78;
-  const yChin     = yTop - H * 0.90;
-  const xTempleIn = W * 0.48;
-  const xTempleOut = W * 0.75;
-  const xEarMin   = W * 0.78;
-  const xEarMax   = W * 0.98;
+  // Bounds come from the loaded head mesh (crown at yTop, chin/neck stub at
+  // yBot). Composite adds a cranium sphere just above yTop and a neck
+  // cylinder just below yBot.
+  const yTop      = b.yTop;
+  const yBot      = b.yBot;
+  const H         = yTop - yBot;
+  const W         = b.xMax;
+  const gap       = H * 0.012;
+  // Cranium (above yTop → crown)
+  const yCrownBot = yTop + H * 0.10;
+  // Head-front anatomy — LeePerrySmith proportions (crown = 0.0, chin ~ 0.72)
+  const yHairline = yTop - H * 0.10;
+  const yBrow     = yTop - H * 0.22;
+  const yJawTop   = yTop - H * 0.50;
+  const yChin     = yTop - H * 0.70;
+  // Neck (below yBot → cylinder)
+  const yNeckTop  = yBot - H * 0.02;
+  const yNeckBot  = yBot - H * 0.35;
+  const xForeheadMax = W * 0.40;
+  const xTempleIn = W * 0.42;
+  const xEarMin   = W * 0.75;
+  const xEarMax   = W * 0.99;
+  const yEarLo    = yTop - H * 0.48;
+  const yEarHi    = yTop - H * 0.28;
 
   for (let t = 0; t < triCount; t++) {
     const i0 = t * 9;
@@ -240,67 +249,64 @@ function paintRegions(
     const ax = Math.abs(cx);
 
     // 0. Ears — excluded from all regions.
-    if (ax >= xEarMin && ax <= xEarMax && cy >= yMouth && cy <= yEyeLine && nSide > 0.6) {
+    if (ax >= xEarMin && ax <= xEarMax && cy >= yEarLo && cy <= yEarHi && nSide > 0.55) {
       continue;
     }
 
-    // 1. Crown — top scalp cap only. Must be well above hairline and pointing up.
-    if (cy > yHairline + gap && nUp > 0.55 && cy > yTop - H * 0.22) {
+    // 1. Crown — top cap (upper cranium sphere).
+    if (cy > yCrownBot + gap && nUp > 0.5) {
       buckets.crown.push(t);
       continue;
     }
 
-    // 2. Back of head — rear skull. Excludes crown (handled) and neck.
+    // 2. Back of head — rear cranium from crown down to skull base.
     if (
-      cz < -W * 0.15 && nFront < -0.2 &&
-      cy >= yChin + gap && cy < yTop - H * 0.05 &&
-      nUp < 0.55
+      cz < -W * 0.02 && nFront < -0.15 &&
+      cy > yJawTop + gap
     ) {
       buckets.back_head.push(t);
       continue;
     }
 
-    // 3. Neck — side/front of neck below jaw. Excludes underside of jaw,
-    //    shoulders/chest (bottom), and back centre.
+    // 3. Forehead — front-centre band, top of the face.
     if (
-      cy < yChin - gap && cy > yBot + H * 0.05 &&
-      nUp > -0.3 && nSide > 0.35 &&
-      ax > W * 0.10 && cz > -W * 0.20
-    ) {
-      (isLeft ? buckets.left_neck : buckets.right_neck).push(t);
-      continue;
-    }
-
-    // 4. Temples — between outer eye and hairline, side-facing.
-    if (
-      cy >= yEyeLine + gap && cy < yHairline - gap &&
-      ax >= xTempleIn && ax <= xTempleOut &&
-      nSide > 0.5 && cz > -W * 0.10
-    ) {
-      (isLeft ? buckets.left_temple : buckets.right_temple).push(t);
-      continue;
-    }
-
-    // 5. Forehead — front-facing band above brow, below hairline, excludes
-    //    nose bridge (narrow central strip just above brow) and temples.
-    if (
-      cy >= yBrow + gap && cy < yHairline - gap &&
-      cz > W * 0.15 && nFront > 0.6 &&
-      ax < xTempleIn - gap
+      nFront > 0.5 &&
+      cy >= yBrow + gap && cy <= yHairline - gap &&
+      ax < xForeheadMax - gap
     ) {
       buckets.forehead.push(t);
       continue;
     }
 
-    // 6. Jaw — lower lateral face along the jawbone. Excludes chin centre,
-    //    lips, and neck.
+    // 4. Temples — lateral strip from below hairline to top of jaw,
+    //    in front of the ears, on the side of the head.
     if (
-      cy >= yChin + gap && cy < yJawTop - gap &&
-      cz > -W * 0.05 && nFront > 0.4 &&
-      ax >= W * 0.20 && ax <= W * 0.70 &&
-      cy < yMouth - H * 0.02
+      nSide > 0.4 &&
+      cy >= yJawTop + gap && cy <= yHairline - gap &&
+      ax >= xTempleIn
+    ) {
+      (isLeft ? buckets.left_temple : buckets.right_temple).push(t);
+      continue;
+    }
+
+    // 5. Jaw — lower-lateral face (cheek + jawbone), face-forward only,
+    //    excluding lips/chin centre and staying above the chin.
+    if (
+      nFront > 0.3 &&
+      cy >= yChin + gap && cy <= yJawTop - gap &&
+      ax >= W * 0.15 && ax <= W * 0.6 &&
+      cz > -W * 0.05
     ) {
       (isLeft ? buckets.left_jaw : buckets.right_jaw).push(t);
+      continue;
+    }
+
+    // 6. Neck — front/side of the neck cylinder below the face.
+    if (
+      cy <= yNeckTop && cy >= yNeckBot &&
+      nUp > -0.3 && ax > W * 0.05 && cz > -W * 0.25
+    ) {
+      (isLeft ? buckets.left_neck : buckets.right_neck).push(t);
       continue;
     }
 
@@ -337,43 +343,124 @@ function paintRegions(
  * that appears in exactly one triangle of the patch is a boundary edge.
  * Returns a BufferGeometry suitable for THREE.LineSegments.
  */
-function boundaryEdges(patch: THREE.BufferGeometry): THREE.BufferGeometry {
+function boundaryEdges(
+  patch: THREE.BufferGeometry,
+  surface: THREE.Mesh,
+): THREE.BufferGeometry {
   const p = patch.attributes.position.array as Float32Array;
   const triCount = p.length / 9;
   // Quantize vertices so shared edges match despite float noise.
   const q = 1e4;
   const key = (x: number, y: number, z: number) =>
     `${Math.round(x * q)},${Math.round(y * q)},${Math.round(z * q)}`;
+  type V3 = [number, number, number];
+  const vertPos = new Map<string, V3>();
   const edgeCount = new Map<string, number>();
-  const edgeVerts = new Map<string, [number, number, number, number, number, number]>();
-  const addEdge = (
-    ax: number, ay: number, az: number,
-    bx: number, by: number, bz: number,
-  ) => {
-    const ka = key(ax, ay, az);
-    const kb = key(bx, by, bz);
+  const edgeEnds = new Map<string, [string, string]>();
+  const addEdge = (a: V3, b: V3) => {
+    const ka = key(a[0], a[1], a[2]);
+    const kb = key(b[0], b[1], b[2]);
+    vertPos.set(ka, a);
+    vertPos.set(kb, b);
     const k = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
     edgeCount.set(k, (edgeCount.get(k) ?? 0) + 1);
-    if (!edgeVerts.has(k)) edgeVerts.set(k, [ax, ay, az, bx, by, bz]);
+    if (!edgeEnds.has(k)) edgeEnds.set(k, [ka, kb]);
   };
   for (let t = 0; t < triCount; t++) {
     const o = t * 9;
-    const ax = p[o], ay = p[o + 1], az = p[o + 2];
-    const bx = p[o + 3], by = p[o + 4], bz = p[o + 5];
-    const cx = p[o + 6], cy = p[o + 7], cz = p[o + 8];
-    addEdge(ax, ay, az, bx, by, bz);
-    addEdge(bx, by, bz, cx, cy, cz);
-    addEdge(cx, cy, cz, ax, ay, az);
+    const A: V3 = [p[o], p[o + 1], p[o + 2]];
+    const B: V3 = [p[o + 3], p[o + 4], p[o + 5]];
+    const C: V3 = [p[o + 6], p[o + 7], p[o + 8]];
+    addEdge(A, B);
+    addEdge(B, C);
+    addEdge(C, A);
   }
-  const out: number[] = [];
+
+  // Build adjacency graph from boundary edges only.
+  const adj = new Map<string, string[]>();
   for (const [k, n] of edgeCount) {
-    if (n === 1) {
-      const v = edgeVerts.get(k)!;
-      out.push(v[0], v[1], v[2], v[3], v[4], v[5]);
+    if (n !== 1) continue;
+    const [ka, kb] = edgeEnds.get(k)!;
+    (adj.get(ka) ?? adj.set(ka, []).get(ka)!).push(kb);
+    (adj.get(kb) ?? adj.set(kb, []).get(kb)!).push(ka);
+  }
+
+  // Chain boundary edges into ordered polylines (may be open or closed).
+  const visited = new Set<string>();
+  const chains: { pts: V3[]; closed: boolean }[] = [];
+  for (const start of adj.keys()) {
+    if (visited.has(start)) continue;
+    const keys: string[] = [];
+    let prev: string | null = null;
+    let cur: string | null = start;
+    let guard = 0;
+    while (cur && !visited.has(cur) && guard++ < 200000) {
+      visited.add(cur);
+      keys.push(cur);
+      const next: string | undefined = (adj.get(cur) ?? []).find(
+        (n) => n !== prev && !visited.has(n),
+      );
+      prev = cur;
+      cur = next ?? null;
+    }
+    if (keys.length < 4) continue;
+    // Closed if the last vertex is adjacent to the start vertex.
+    const closed = (adj.get(keys[keys.length - 1]) ?? []).includes(keys[0]);
+    chains.push({ pts: keys.map((k) => vertPos.get(k)!), closed });
+  }
+
+  // Chaikin corner-cutting, 2 iterations, closed loops.
+  const chaikin = (pts: V3[], closed: boolean): V3[] => {
+    const out: V3[] = [];
+    const n = pts.length;
+    if (n < 2) return pts;
+    if (!closed) out.push(pts[0]);
+    const last = closed ? n : n - 1;
+    for (let i = 0; i < last; i++) {
+      const a = pts[i];
+      const b = pts[(i + 1) % n];
+      out.push([a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25, a[2] * 0.75 + b[2] * 0.25]);
+      out.push([a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75, a[2] * 0.25 + b[2] * 0.75]);
+    }
+    if (!closed) out.push(pts[n - 1]);
+    return out;
+  };
+
+  // Snap each smoothed vertex back onto the head surface by raycasting from
+  // outside toward the head centre through the point.
+  const raycaster = new THREE.Raycaster();
+  const centre = new THREE.Vector3(0, 0, 0);
+  const snap = (v: V3): V3 => {
+    const p = new THREE.Vector3(v[0], v[1], v[2]);
+    const dir = p.clone().sub(centre).normalize();
+    const origin = p.clone().add(dir.clone().multiplyScalar(2));
+    raycaster.set(origin, dir.clone().negate());
+    const hits = raycaster.intersectObject(surface, false);
+    if (hits.length > 0) {
+      const h = hits[0].point;
+      return [h.x, h.y, h.z];
+    }
+    return v;
+  };
+
+  const segs: number[] = [];
+  const MAX_SEG = 0.12; // world units; drop long jumps across mesh gaps
+  for (const chain of chains) {
+    let pts = chaikin(chaikin(chain.pts, chain.closed), chain.closed);
+    pts = pts.map(snap);
+    const n = pts.length;
+    const last = chain.closed ? n : n - 1;
+    for (let i = 0; i < last; i++) {
+      const a = pts[i];
+      const b = pts[(i + 1) % n];
+      const dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2];
+      if (dx * dx + dy * dy + dz * dz > MAX_SEG * MAX_SEG) continue;
+      segs.push(a[0], a[1], a[2], b[0], b[1], b[2]);
     }
   }
+
   const geom = new THREE.BufferGeometry();
-  geom.setAttribute("position", new THREE.BufferAttribute(new Float32Array(out), 3));
+  geom.setAttribute("position", new THREE.BufferAttribute(new Float32Array(segs), 3));
   return geom;
 }
 
