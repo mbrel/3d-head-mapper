@@ -341,18 +341,7 @@ function paintRegions(
 /* ---------- React components ---------- */
 
 function useHeadGeometry(): BuiltHead | null {
-  // OBJLoader returns a Group; extract the merged BufferGeometry.
-  const group = useLoader(OBJLoader, headFaceAsset.url);
-  return useMemo(() => {
-    let face: THREE.BufferGeometry | null = null;
-    group.traverse((obj) => {
-      if ((obj as THREE.Mesh).isMesh && !face) {
-        face = (obj as THREE.Mesh).geometry as THREE.BufferGeometry;
-      }
-    });
-    if (!face) return null;
-    return buildHead(face);
-  }, [group]);
+  return useMemo(() => buildHead(), []);
 }
 
 type RegionMeshProps = {
