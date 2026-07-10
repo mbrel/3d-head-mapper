@@ -1,62 +1,33 @@
-# Fix: precise anatomical region mapping
+# Fix: remove the broken face-OBJ dependency
 
-Only `paintRegions` in `src/components/Head3D.tsx` changes. Model, style, interaction, colours, layout untouched.
+## Why it's failing
 
-## What's wrong today
+`src/components/Head3D.tsx` loads `head-face.obj` via
+`useLoader(OBJLoader, headFaceAsset.url)`. That asset URL now returns 404, so the loader throws, the Canvas crashes, and the route's error boundary renders "This page didn't load".
 
-`paintRegions` classifies triangles by centroid position against a few Y/Z bands. That is why:
+## Fix (scope-limited)
 
-- **Forehead** grabs the nose and upper cheeks (any front-facing triangle above the brow line, regardless of how far forward it sits).
-- **Jaw** grabs the chin, lips and lower nose (everything front-facing below the brow that isn't temple).
-- **Temples** creep onto the cheekbone and the ear.
-- **Crown / Back of head** appear as an outer "halo" because they live on the procedurally added cranium hemisphere and are the only regions painted there — so the cranium reads as a separate shell wrapping the face.
+Drop the external OBJ entirely and build the head from the pieces we already assemble procedurally (cranium ellipsoid + ears + neck), extended with a simple procedural face front so the silhouette still reads as a head. No new assets, no network fetch, so nothing to 404.
 
-## New mapping rules
+Changes, all inside `src/components/Head3D.tsx`:
 
-Switch from position-only bands to **position + surface normal + face-plane distance**, all computed per triangle in head-local space. This lets us exclude protruding features (nose, lips, chin tip, ear) from flat regions like forehead and jaw.
+1. Remove `import headFaceAsset` and the `OBJLoader` import.
+2. Delete `useHeadGeometry()` (the loader hook).
+3. Replace `buildHead(faceRaw)` with `buildHead()` that:
+   - Starts from an ellipsoid skull sized to the current `H`/`W` bounds we already use.
+   - Flattens the front (`z > 0`) slightly and adds a small nose bump + brow ridge by displacing vertices along `+Z` inside a central mask — enough to keep the anatomical thresholds (brow, eye line, mouth, chin) meaningful for region painting.
+   - Reuses the existing ear ellipsoids and neck cylinder.
+   - Runs the same `paintRegions` we just fixed, unchanged.
+4. Delete the file `src/assets/head-face.obj.asset.json` (dead reference).
 
-Bounds recomputed from the merged mesh: `H = yTop − yBot`, `W = xMax`, face plane at `z = 0`.
-
-Anatomical thresholds (tuned to the actual composite mesh):
-
-- `yHairline  = yTop − 0.18·H`   → above this on the front = scalp, not forehead
-- `yBrow      = yTop − 0.40·H`   → forehead lower bound
-- `yEyeLine   = yTop − 0.46·H`
-- `yMouth     = yTop − 0.68·H`
-- `yJawTop    = yTop − 0.78·H`
-- `yChin      = yTop − 0.90·H`   → below this = neck
-- `xTempleIn  = 0.45·W`          → inside this on X = central face, not temple
-- `xEarBand   = [0.78·W, 0.98·W]` at ear height = ear (excluded)
-- Normal helpers: `nFront = n·(+Z)`, `nSide = |n·(±X)|`, `nUp = n·(+Y)`
-
-Classification order (first match wins):
-
-1. **Neck (left/right)** — `cy < yChin` AND `nUp < 0.2` (excludes underside of jaw). Split by `sign(cx)`.
-2. **Crown** — `cy ≥ yHairline` AND `nUp > 0.35`. Top cap of the actual skull surface, not a floating dome.
-3. **Back of head** — `cz < −0.10·W` AND `cy ≥ yChin` AND not already crown. Occiput only; excludes neck.
-4. **Ears (excluded, unselectable)** — `|cx| ∈ xEarBand` AND `cy ∈ [yMouth, yEyeLine]` AND `nSide > 0.6`.
-5. **Temple (left/right)** — `cy ∈ [yEyeLine, yHairline]` AND `|cx| ≥ xTempleIn` AND `nSide > 0.45` AND not ear. Split by `sign(cx)`.
-6. **Forehead** — `cy ∈ [yBrow, yHairline]` AND `cz > 0` AND `nFront > 0.55` AND `|cx| < xTempleIn` AND triangle centroid within `0.35·W` of the face plane along the local surface (rejects nose bridge / brow ridge protrusion).
-7. **Jaw (left/right)** — `cy ∈ [yChin, yJawTop]` AND `cz > −0.05·W` AND `nFront > 0.35` AND `|cx| ≥ 0.15·W` (excludes chin centre, lips, mouth). Split by `sign(cx)`.
-8. Anything else (nose, lips, chin front, cheeks between mouth and eye, ear interior) → **unassigned**: visible surface, not selectable. This is the key change — we stop force-assigning every triangle.
-
-## "Halo / outer shell" note
-
-There is no separate halo mesh in the code — the cranium hemisphere is merged into the single head geometry (`full`) and edges/base are drawn from that one mesh. What reads as a halo is that **only crown and back_head are currently painted onto the cranium half of the merged mesh**, so it visually detaches from the face when highlighted or hovered.
-
-The new rules fix this two ways:
-- Crown is constrained to `nUp > 0.35` so it sits as a scalp cap on the actual top surface, not the full rear dome.
-- Back-of-head is constrained by `cz < −0.10·W` and `cy ≥ yChin` so it hugs the occipital surface.
-- Nothing else about the geometry construction changes.
-
-If after implementation the cranium hemisphere itself still visually reads as a floating shell (independent of region selection), I'll flag it and ask before touching geometry — the brief says don't change the model.
-
-## Files touched
-
-- `src/components/Head3D.tsx` — rewrite `paintRegions` only. Signature, callers, rendering, edges, base mesh, `RegionMesh`, `Head3D` component all unchanged.
-
-Nothing else changes.
+Rendering, `RegionMesh`, `Head3D`, `OrbitControls`, colours, layout, region IDs, and the anatomical mapping rules all stay exactly as they are.
 
 ## Verification
 
-Playwright at 1280×1800: front, 3/4, side, back, top. For each of the 9 regions, click in the sidebar and screenshot; confirm highlight stays inside the anatomical area described above and nose/lips/cheeks/ears never light up.
+- Reload preview at `/`, confirm no runtime error and the head renders.
+- Playwright at 1280×1800: front, 3/4, side, back; click each of the 9 sidebar regions and confirm the highlight lands on the correct anatomical area.
+- `bun run build` passes.
+
+## Note
+
+This is the smallest fix that unblocks the page. It slightly reduces facial detail (no scanned face mesh), but the previous OBJ-based version is currently unreachable anyway. If you'd rather I re-upload a fresh CC0 face OBJ and keep the scanned-face look, say so and I'll do that instead.
