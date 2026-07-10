@@ -372,35 +372,70 @@ function useHeadGeometry(): BuiltHead | null {
   }, [gltf]);
 }
 
+/* ---------- region material: soft-edge shader ---------- */
+
+const REGION_VERT = /* glsl */ `
+  attribute float aRegion;
+  varying float vRegion;
+  void main() {
+    vRegion = aRegion;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const REGION_FRAG = /* glsl */ `
+  precision mediump float;
+  uniform vec3 uColor;
+  uniform float uOpacity;
+  varying float vRegion;
+  void main() {
+    float a = smoothstep(0.18, 0.62, vRegion) * uOpacity;
+    if (a <= 0.001) discard;
+    gl_FragColor = vec4(uColor, a);
+  }
+`;
+
 type RegionMeshProps = {
   id: HeadRegionId;
   geometry: THREE.BufferGeometry;
   selected: boolean;
   onToggle: (id: HeadRegionId) => void;
-  selectedColor: THREE.Color;
-  glowColor: THREE.Color;
 };
 
-function RegionMesh({ id, geometry, selected, onToggle, selectedColor, glowColor }: RegionMeshProps) {
-  const matRef = useRef<THREE.MeshBasicMaterial>(null);
+function RegionMesh({ id, geometry, selected, onToggle }: RegionMeshProps) {
   const [hovered, setHovered] = useState(false);
 
-  useFrame(({ clock }) => {
-    if (!matRef.current) return;
-    const t = clock.getElapsedTime();
-    if (selected) {
-      const pulse = 0.5 + 0.5 * Math.sin(t * 2.2);
-      matRef.current.color.copy(selectedColor).lerp(glowColor, pulse * 0.55);
-      matRef.current.opacity = 0.55 + pulse * 0.2;
-    } else {
-      matRef.current.color.copy(selectedColor);
-      matRef.current.opacity = hovered ? 0.18 : 0.0;
-    }
-  });
+  const material = useMemo(() => {
+    return new THREE.ShaderMaterial({
+      vertexShader: REGION_VERT,
+      fragmentShader: REGION_FRAG,
+      uniforms: {
+        uColor: { value: new THREE.Color("#DCE8FE") },
+        uOpacity: { value: 0 },
+      },
+      transparent: true,
+      depthWrite: false,
+      side: THREE.FrontSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+  }, []);
+
+  useEffect(() => {
+    const color = selected ? SELECTED_COLOR : HOVER_COLOR;
+    (material.uniforms.uColor.value as THREE.Color).copy(color);
+    material.uniforms.uOpacity.value = selected || hovered ? 1 : 0;
+    material.needsUpdate = false;
+  }, [material, selected, hovered]);
+
+  useEffect(() => () => material.dispose(), [material]);
 
   return (
     <mesh
       geometry={geometry}
+      material={material}
+      renderOrder={3}
       onPointerOver={(e: ThreeEvent<PointerEvent>) => {
         e.stopPropagation();
         setHovered(true);
@@ -414,17 +449,7 @@ function RegionMesh({ id, geometry, selected, onToggle, selectedColor, glowColor
         e.stopPropagation();
         onToggle(id);
       }}
-    >
-      <meshBasicMaterial
-        ref={matRef}
-        transparent
-        opacity={0}
-        side={THREE.DoubleSide}
-        depthWrite={false}
-        polygonOffset
-        polygonOffsetFactor={-2}
-      />
-    </mesh>
+    />
   );
 }
 
@@ -434,40 +459,28 @@ type HeadContentProps = {
 };
 
 function HeadMesh({ selected, onToggle }: HeadContentProps) {
-  const tokens = useTokens();
   const built = useHeadGeometry();
   const selectedSet = useMemo(() => new Set(selected), [selected]);
 
-  const edges = useMemo(
-    () => (built ? new THREE.EdgesGeometry(built.full, 18) : null),
-    [built],
-  );
-
   useEffect(() => {
     return () => {
-      edges?.dispose();
       if (built) {
         built.full.dispose();
         for (const g of Object.values(built.regions)) g?.dispose();
-        for (const g of Object.values(built.regionEdges)) g?.dispose();
       }
     };
-  }, [built, edges]);
+  }, [built]);
 
   if (!built) return null;
 
   return (
     <group rotation={[0, 0, 0]}>
-      {/* Silhouette fill — near-background, mostly to occlude far-side lines */}
-      <mesh geometry={built.full} raycast={() => null}>
-        <meshBasicMaterial color={tokens.base} transparent opacity={0.12} depthWrite />
+      {/* Silhouette fill — occludes far-side region patches so back-facing
+          selections don't bleed through, and gives the head a solid white
+          form on the white background. */}
+      <mesh geometry={built.full} raycast={() => null} renderOrder={1}>
+        <meshBasicMaterial color={HEAD_FILL} />
       </mesh>
-      {/* Anatomical contour lines */}
-      {edges && (
-        <lineSegments geometry={edges} renderOrder={2} raycast={() => null}>
-          <lineBasicMaterial color={tokens.lineStrong} transparent opacity={0.85} />
-        </lineSegments>
-      )}
       {/* Selectable regions on the actual head surface */}
       {HEAD_REGION_IDS.map((id) => {
         const g = built.regions[id];
@@ -479,8 +492,6 @@ function HeadMesh({ selected, onToggle }: HeadContentProps) {
             geometry={g}
             selected={selectedSet.has(id)}
             onToggle={onToggle}
-            selectedColor={tokens.selected}
-            glowColor={tokens.glow}
           />
         );
       })}
@@ -494,8 +505,13 @@ function Fallback() {
 
 export function Head3D({ selected, onToggle }: HeadContentProps) {
   return (
-    <div className="w-full h-full">
-      <Canvas camera={{ position: [0, 0.05, 3.2], fov: 32 }} dpr={[1, 2]}>
+    <div className="w-full h-full" style={{ background: "#FFFFFF" }}>
+      <Canvas
+        camera={{ position: [0, 0.05, 3.2], fov: 32 }}
+        dpr={[1, 2]}
+        gl={{ alpha: true, antialias: true }}
+        style={{ background: "#FFFFFF" }}
+      >
         <ambientLight intensity={1} />
         <Suspense fallback={<Fallback />}>
           <HeadMesh selected={selected} onToggle={onToggle} />
