@@ -84,7 +84,7 @@ export type HeadLandmarks = {
  */
 export function buildProceduralHead(profile: HeadProfile): BuiltHead {
   // 1. Head from a high-res sphere so shading reads as organic sculpture.
-  const head = new THREE.SphereGeometry(1, 128, 96);
+  const head = new THREE.SphereGeometry(1, 192, 128);
   const pos = head.attributes.position as THREE.BufferAttribute;
 
   const { width, height, depthFront, depthBack, jawTaper, browProject, jawLine } = profile;
@@ -179,7 +179,10 @@ export function buildProceduralHead(profile: HeadProfile): BuiltHead {
   }
   pos2.needsUpdate = true;
 
-  const headMerged = mergeVertices(head, 1e-4);
+  const headMerged = mergeVertices(head, 1e-3);
+  // Laplacian smoothing pass to soften facet transitions from the
+  // Gaussian sculpt without erasing the features.
+  laplacianSmooth(headMerged, 2, 0.35);
   headMerged.computeVertexNormals();
   headMerged.computeBoundingBox();
   const hbb = headMerged.boundingBox!;
