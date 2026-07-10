@@ -137,7 +137,9 @@ export function buildProceduralHead(profile: HeadProfile): BuiltHead {
     const x = pos2.getX(i);
     const y = pos2.getY(i);
     const z = pos2.getZ(i);
-    if (z <= 0) continue; // only sculpt front hemisphere
+    // Smooth falloff so features taper toward the sides — no seam at z=0.
+    const frontMask = Math.max(0, Math.min(1, (z / depthFront - 0.15) / 0.35));
+    if (frontMask <= 0) continue;
 
     // Nose: vertical ridge from brow down to below cheek line, centred.
     const noseTopY = height * 0.15;
@@ -172,7 +174,8 @@ export function buildProceduralHead(profile: HeadProfile): BuiltHead {
     const mouth = gauss(x, y - mouthY, 0, width * 0.28, height * 0.03, 1);
     const dzMouth = -0.02 * mouth;
 
-    pos2.setXYZ(i, x, y, z + dzNose + dzEye + dzCheek + dzChin + dzMouth);
+    const delta = (dzNose + dzEye + dzCheek + dzChin + dzMouth) * frontMask;
+    pos2.setXYZ(i, x, y, z + delta);
   }
   pos2.needsUpdate = true;
 
