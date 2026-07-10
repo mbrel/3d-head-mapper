@@ -170,7 +170,7 @@ function paintRegions(
   const gap       = H * 0.012;
   // The loaded model is a full bust: head + neck + shoulders. Anatomy is
   // measured as fractions of the full model height H, then anchored to yTop.
-  const yCrownBot = yTop + H * 0.00;   // strictly above the face mesh top
+  const yCrownBot = yTop - H * 0.06;   // top cap of the loaded head
   const yHairline = yTop - H * 0.12;
   const yBrow     = yTop - H * 0.24;   // eyebrows
   const yJawTop   = yTop - H * 0.38;   // cheekbones / top of jaw
@@ -232,10 +232,10 @@ function paintRegions(
     // 4. Temples — lateral strip from below hairline to top of jaw,
     //    in front of the ears, on the side of the head.
     if (
-      nSide > 0.35 &&
-      cy >= yJawTop && cy <= yHairline &&
+      nSide > 0.5 &&
+      cy >= yBrow - H * 0.02 && cy <= yHairline &&
       ax >= xTempleIn && ax <= xEarMin &&
-      cz > -W * 0.05
+      cz >= -W * 0.05 && cz <= W * 0.4
     ) {
       (isLeft ? buckets.left_temple : buckets.right_temple).push(t);
       continue;
