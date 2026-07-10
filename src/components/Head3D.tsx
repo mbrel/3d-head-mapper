@@ -616,23 +616,6 @@ function HeadMesh({ selected, onToggle }: HeadContentProps) {
           />
         );
       })}
-      {/* Always-visible outline of each selectable region */}
-      {HEAD_REGION_IDS.map((id) => {
-        const eg = built.regionEdges[id];
-        if (!eg) return null;
-        return (
-          <lineSegments key={`edge-${id}`} geometry={eg} renderOrder={3} raycast={() => null}>
-            <lineBasicMaterial
-              color={tokens.lineStrong}
-              transparent
-              opacity={0.9}
-              depthTest
-              polygonOffset
-              polygonOffsetFactor={-3}
-            />
-          </lineSegments>
-        );
-      })}
     </group>
   );
 }
