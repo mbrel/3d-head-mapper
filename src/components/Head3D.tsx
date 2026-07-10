@@ -224,29 +224,29 @@ function buildRegionDecals(
   }> = [
     {
       id: "forehead",
-      from:    V(0, Y(0.20), W * 4),
-      toward:  V(0, Y(0.20), 0),
+      from:    V(0, Y(0.12), W * 4),
+      toward:  V(0, Y(0.12), 0),
       direction: V(0, 0, -1),
       up:        V(0, 1, 0),
-      size:      V(W * 1.1, H * 0.20, W * 2),
+      size:      V(W * 1.05, H * 0.12, W * 2),
       contour:   roundedRect(0.85, 0.7, 0.25),
     },
     {
       id: "crown",
       from:    V(0, W * 6, 0),
-      toward:  V(0, b.yTop - H * 0.02, 0),
+      toward:  V(0, b.yTop, 0),
       direction: V(0, -1, 0),
       up:        V(0, 0, -1),
-      size:      V(W * 1.0, W * 1.0, W * 2),
+      size:      V(W * 1.0, W * 0.9, H * 0.35),
       contour:   ellipse(0.85, 0.8),
     },
     {
       id: "back_head",
-      from:    V(0, Y(0.28), -W * 4),
-      toward:  V(0, Y(0.28), 0),
+      from:    V(0, Y(0.20), -W * 4),
+      toward:  V(0, Y(0.20), 0),
       direction: V(0, 0, 1),
       up:        V(0, 1, 0),
-      size:      V(W * 1.3, H * 0.42, W * 2),
+      size:      V(W * 1.15, H * 0.20, W * 2),
       contour:   roundedRect(0.85, 0.85, 0.35),
     },
   ];
@@ -254,11 +254,11 @@ function buildRegionDecals(
   for (const side of [1, -1] as const) {
     defs.push({
       id: side === 1 ? "left_temple" : "right_temple",
-      from:    V(side * W * 4, Y(0.30), W * 0.1),
-      toward:  V(0,             Y(0.30), W * 0.1),
+      from:    V(side * W * 4, Y(0.22), W * 0.15),
+      toward:  V(0,             Y(0.22), W * 0.15),
       direction: V(-side, 0, 0),
       up:        V(0, 1, 0),
-      size:      V(W * 0.9, H * 0.18, W * 2),
+      size:      V(W * 0.7, H * 0.14, W * 2),
       contour:   ellipse(0.75, 0.85),
     });
   }
@@ -266,11 +266,11 @@ function buildRegionDecals(
   for (const side of [1, -1] as const) {
     defs.push({
       id: side === 1 ? "left_jaw" : "right_jaw",
-      from:    V(side * W * 2.2, Y(0.50), W * 3),
-      toward:  V(side * W * 0.45, Y(0.50), 0),
+      from:    V(side * W * 2.2, Y(0.38), W * 2.5),
+      toward:  V(side * W * 0.40, Y(0.38), 0),
       direction: new THREE.Vector3(-side * 0.7, 0, -1).normalize(),
       up:        V(0, 1, 0),
-      size:      V(W * 0.85, H * 0.28, W * 2),
+      size:      V(W * 0.6, H * 0.14, W * 2),
       contour:   trapezoid(side === 1 ? 0.85 : 0.85, side === 1 ? 0.55 : 0.55, 0.85, 0.15),
     });
   }
@@ -278,11 +278,11 @@ function buildRegionDecals(
   for (const side of [1, -1] as const) {
     defs.push({
       id: side === 1 ? "left_neck" : "right_neck",
-      from:    V(side * W * 1.2, Y(0.78), W * 3),
-      toward:  V(side * W * 0.20, Y(0.78), 0),
+      from:    V(side * W * 1.0, Y(0.50), W * 3),
+      toward:  V(side * W * 0.15, Y(0.50), 0),
       direction: new THREE.Vector3(-side * 0.35, 0, -1).normalize(),
       up:        V(0, 1, 0),
-      size:      V(W * 0.55, H * 0.28, W * 2),
+      size:      V(W * 0.4, H * 0.16, W * 2),
       contour:   roundedRect(0.85, 0.85, 0.15),
     });
   }
