@@ -44,8 +44,13 @@ function useTokens() {
 
 type BuiltHead = {
   full: THREE.BufferGeometry;                       // whole head+neck for base + edges
-  regions: Record<HeadRegionId, THREE.BufferGeometry | null>;
+  regions: Record<HeadRegionId, RegionGeom | null>;
   bounds: { yTop: number; yBot: number; yBrow: number; yJaw: number; yChin: number; xMax: number };
+};
+
+type RegionGeom = {
+  mesh: THREE.BufferGeometry;
+  outline: THREE.BufferGeometry;
 };
 
 /**
@@ -139,7 +144,7 @@ type RegionQuad = {
 function buildRegionPatches(
   surface: THREE.Mesh,
   b: { yTop: number; yBot: number; xMax: number; zFront: number; zBack: number },
-): Record<HeadRegionId, THREE.BufferGeometry | null> {
+): Record<HeadRegionId, RegionGeom | null> {
   const yTop = b.yTop;
   const H = yTop - b.yBot;
   const W = b.xMax;
@@ -231,7 +236,7 @@ function buildRegionPatches(
     });
   }
 
-  const out: Record<HeadRegionId, THREE.BufferGeometry | null> = {
+  const out: Record<HeadRegionId, RegionGeom | null> = {
     forehead: null, left_temple: null, right_temple: null, left_jaw: null,
     right_jaw: null, left_neck: null, right_neck: null, crown: null, back_head: null,
   };
@@ -244,7 +249,7 @@ function buildRegionPatches(
 function quadToSurfacePatch(
   quad: RegionQuad,
   surface: THREE.Mesh,
-): THREE.BufferGeometry | null {
+): RegionGeom | null {
   const N = 18;
   const [p0, p1, p2, p3] = quad.pts;
   const raycaster = new THREE.Raycaster();
@@ -301,7 +306,26 @@ function quadToSurfacePatch(
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(positions), 3));
   g.computeVertexNormals();
-  return g;
+
+  // Build perimeter outline from the uv-boundary grid points only
+  // (top row j=0, right col i=N, bottom row j=N reversed, left col i=0
+  // reversed). Only consecutive pairs where both endpoints projected
+  // successfully become line segments — no internal crease edges.
+  const boundary: Array<THREE.Vector3 | null> = [];
+  for (let i = 0; i <= N; i++) boundary.push(grid[0 * (N + 1) + i]);
+  for (let j = 1; j <= N; j++) boundary.push(grid[j * (N + 1) + N]);
+  for (let i = N - 1; i >= 0; i--) boundary.push(grid[N * (N + 1) + i]);
+  for (let j = N - 1; j >= 1; j--) boundary.push(grid[j * (N + 1) + 0]);
+  const linePos: number[] = [];
+  for (let k = 0; k < boundary.length; k++) {
+    const a = boundary[k];
+    const bb = boundary[(k + 1) % boundary.length];
+    if (!a || !bb) continue;
+    linePos.push(a.x, a.y, a.z, bb.x, bb.y, bb.z);
+  }
+  const outline = new THREE.BufferGeometry();
+  outline.setAttribute("position", new THREE.BufferAttribute(new Float32Array(linePos), 3));
+  return { mesh: g, outline };
 }
 
 /* ---------- React components ---------- */
@@ -345,7 +369,7 @@ function useHeadGeometry(): BuiltHead | null {
 
 type RegionMeshProps = {
   id: HeadRegionId;
-  geometry: THREE.BufferGeometry;
+  geom: RegionGeom;
   selected: boolean;
   onToggle: (id: HeadRegionId) => void;
   selectedColor: THREE.Color;
@@ -353,16 +377,10 @@ type RegionMeshProps = {
   lineColor: THREE.Color;
 };
 
-function RegionMesh({ id, geometry, selected, onToggle, selectedColor, glowColor, lineColor }: RegionMeshProps) {
+function RegionMesh({ id, geom, selected, onToggle, selectedColor, glowColor, lineColor }: RegionMeshProps) {
   const matRef = useRef<THREE.MeshBasicMaterial>(null);
   const lineMatRef = useRef<THREE.LineBasicMaterial>(null);
   const [hovered, setHovered] = useState(false);
-
-  const outline = useMemo(
-    () => new THREE.EdgesGeometry(geometry, 30),
-    [geometry],
-  );
-  useEffect(() => () => outline.dispose(), [outline]);
 
   useFrame(({ clock }) => {
     const t = clock.getElapsedTime();
@@ -390,7 +408,7 @@ function RegionMesh({ id, geometry, selected, onToggle, selectedColor, glowColor
   return (
     <group>
       <mesh
-        geometry={geometry}
+        geometry={geom.mesh}
         onPointerOver={(e: ThreeEvent<PointerEvent>) => {
           e.stopPropagation();
           setHovered(true);
@@ -415,7 +433,7 @@ function RegionMesh({ id, geometry, selected, onToggle, selectedColor, glowColor
           polygonOffsetFactor={-2}
         />
       </mesh>
-      <lineSegments geometry={outline} renderOrder={3} raycast={() => null}>
+      <lineSegments geometry={geom.outline} renderOrder={3} raycast={() => null}>
         <lineBasicMaterial
           ref={lineMatRef}
           transparent
@@ -447,7 +465,10 @@ function HeadMesh({ selected, onToggle }: HeadContentProps) {
       edges?.dispose();
       if (built) {
         built.full.dispose();
-        for (const g of Object.values(built.regions)) g?.dispose();
+        for (const g of Object.values(built.regions)) {
+          g?.mesh.dispose();
+          g?.outline.dispose();
+        }
       }
     };
   }, [built, edges]);
@@ -474,7 +495,7 @@ function HeadMesh({ selected, onToggle }: HeadContentProps) {
           <RegionMesh
             key={id}
             id={id}
-            geometry={g}
+            geom={g}
             selected={selectedSet.has(id)}
             onToggle={onToggle}
             selectedColor={tokens.selected}
