@@ -84,7 +84,7 @@ export type HeadLandmarks = {
  */
 export function buildProceduralHead(profile: HeadProfile): BuiltHead {
   // 1. Head from a high-res sphere so shading reads as organic sculpture.
-  const head = new THREE.SphereGeometry(1, 96, 64);
+  const head = new THREE.SphereGeometry(1, 128, 96);
   const pos = head.attributes.position as THREE.BufferAttribute;
 
   const { width, height, depthFront, depthBack, jawTaper, browProject, jawLine } = profile;
@@ -105,8 +105,8 @@ export function buildProceduralHead(profile: HeadProfile): BuiltHead {
       const t = Math.min(1, -y / (height * 0.9));
       const taper = 1 - jawTaper * t * t;
       x *= taper;
-      // Chin comes forward a touch and tucks under.
-      z += -0.05 * t * t;
+      // Chin tucks under slightly toward the neck.
+      if (z > 0) z += -0.04 * t * t;
     }
 
     // Brow / forehead forward projection on the front upper face.
@@ -114,13 +114,6 @@ export function buildProceduralHead(profile: HeadProfile): BuiltHead {
       const browBlend =
         Math.max(0, y / height) * Math.max(0, z / depthFront);
       z += browProject * browBlend;
-    }
-
-    // Slight cheek pull-in on the front lower sides, gives a face shape.
-    if (y < height * 0.15 && y > -height * 0.6 && z > 0) {
-      const s = Math.abs(x) / (width);
-      const inward = Math.max(0, s - 0.6) * 0.12;
-      z -= inward;
     }
 
     // Occiput fullness — slight bulge at back-top of skull.
@@ -132,6 +125,56 @@ export function buildProceduralHead(profile: HeadProfile): BuiltHead {
     pos.setXYZ(i, x, y, z);
   }
   pos.needsUpdate = true;
+
+  // ---- Facial feature pass: nose bridge, eye sockets, cheekbones, jawline ----
+  // Operate on the deformed positions. Apply localized Gaussian bumps/dips
+  // along the +Z (front) face so the head reads unmistakably as a face.
+  const pos2 = head.attributes.position as THREE.BufferAttribute;
+  const gauss = (dx: number, dy: number, dz: number, sx: number, sy: number, sz: number) =>
+    Math.exp(-((dx * dx) / (sx * sx) + (dy * dy) / (sy * sy) + (dz * dz) / (sz * sz)));
+
+  for (let i = 0; i < pos2.count; i++) {
+    const x = pos2.getX(i);
+    const y = pos2.getY(i);
+    const z = pos2.getZ(i);
+    if (z <= 0) continue; // only sculpt front hemisphere
+
+    // Nose: vertical ridge from brow down to below cheek line, centred.
+    const noseTopY = height * 0.15;
+    const noseBotY = -height * 0.05;
+    const noseCenterY = (noseTopY + noseBotY) / 2;
+    const nose = gauss(x, y - noseCenterY, 0, width * 0.09, height * 0.22, 1)
+                 * (z > depthFront * 0.5 ? 1 : 0);
+    const noseTipBoost = gauss(x, y - noseBotY * 0.6, 0, width * 0.06, height * 0.08, 1);
+    const dzNose = 0.09 * nose + 0.05 * noseTipBoost;
+
+    // Eye sockets: two dips left/right of the nose, at eye line.
+    const eyeY = height * 0.18;
+    const eyeX = width * 0.28;
+    const eyeL = gauss(x - eyeX, y - eyeY, 0, width * 0.13, height * 0.06, 1);
+    const eyeR = gauss(x + eyeX, y - eyeY, 0, width * 0.13, height * 0.06, 1);
+    const dzEye = -0.05 * (eyeL + eyeR);
+
+    // Cheekbones: soft outward bumps below eyes.
+    const cheekY = -height * 0.02;
+    const cheekX = width * 0.42;
+    const chL = gauss(x - cheekX, y - cheekY, 0, width * 0.22, height * 0.14, 1);
+    const chR = gauss(x + cheekX, y - cheekY, 0, width * 0.22, height * 0.14, 1);
+    const dzCheek = 0.025 * (chL + chR);
+
+    // Chin: gentle forward push at chin centre.
+    const chinY = -height * 0.55;
+    const chin = gauss(x, y - chinY, 0, width * 0.18, height * 0.16, 1);
+    const dzChin = 0.03 * chin;
+
+    // Mouth line: subtle inward crease.
+    const mouthY = -height * 0.28;
+    const mouth = gauss(x, y - mouthY, 0, width * 0.28, height * 0.03, 1);
+    const dzMouth = -0.012 * mouth;
+
+    pos2.setXYZ(i, x, y, z + dzNose + dzEye + dzCheek + dzChin + dzMouth);
+  }
+  pos2.needsUpdate = true;
 
   const headMerged = mergeVertices(head, 1e-4);
   headMerged.computeVertexNormals();
