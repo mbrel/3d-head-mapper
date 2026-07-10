@@ -124,6 +124,176 @@ function mergePositions(geoms: THREE.BufferGeometry[]): THREE.BufferGeometry {
   return out;
 }
 
+/**
+ * Define each region as a clean quad in an anatomically natural projection
+ * plane (front, side, top or back), then project onto the actual head
+ * surface as a subdivided grid. The four quad corners define intentional
+ * straight or diagonal boundaries — no sawteeth, no spikes from the mesh.
+ */
+type RegionQuad = {
+  id: HeadRegionId;
+  pts: [THREE.Vector3, THREE.Vector3, THREE.Vector3, THREE.Vector3];
+  normal: THREE.Vector3;
+};
+
+function buildRegionPatches(
+  surface: THREE.Mesh,
+  b: { yTop: number; yBot: number; xMax: number; zFront: number; zBack: number },
+): Record<HeadRegionId, THREE.BufferGeometry | null> {
+  const yTop = b.yTop;
+  const H = yTop - b.yBot;
+  const W = b.xMax;
+
+  const yCrownBot = yTop - H * 0.06;
+  const yHairline = yTop - H * 0.12;
+  const yBrow     = yTop - H * 0.24;
+  const yJawTop   = yTop - H * 0.38;
+  const yChin     = yTop - H * 0.55;
+  const yNeckTop  = yTop - H * 0.55;
+  const yNeckBot  = yTop - H * 0.78;
+
+  const zFrontPlane = W * 1.2;
+  const zBackPlane  = -W * 1.2;
+  const yAbove = yTop + H * 0.10;
+  const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+
+  const quads: RegionQuad[] = [
+    {
+      id: "forehead",
+      pts: [
+        V(-W * 0.28, yBrow,     zFrontPlane),
+        V( W * 0.28, yBrow,     zFrontPlane),
+        V( W * 0.28, yHairline, zFrontPlane),
+        V(-W * 0.28, yHairline, zFrontPlane),
+      ],
+      normal: V(0, 0, 1),
+    },
+    {
+      id: "crown",
+      pts: [
+        V(-W * 0.32, yAbove,  W * 0.30),
+        V( W * 0.32, yAbove,  W * 0.30),
+        V( W * 0.32, yAbove, -W * 0.30),
+        V(-W * 0.32, yAbove, -W * 0.30),
+      ],
+      normal: V(0, 1, 0),
+    },
+    {
+      id: "back_head",
+      pts: [
+        V( W * 0.34, yJawTop,   zBackPlane),
+        V(-W * 0.34, yJawTop,   zBackPlane),
+        V(-W * 0.34, yCrownBot, zBackPlane),
+        V( W * 0.34, yCrownBot, zBackPlane),
+      ],
+      normal: V(0, 0, -1),
+    },
+  ];
+
+  for (const side of [1, -1] as const) {
+    quads.push({
+      id: side === 1 ? "left_temple" : "right_temple",
+      pts: [
+        V(side * W * 0.85, yBrow,     -W * 0.05),
+        V(side * W * 0.85, yBrow,      W * 0.30),
+        V(side * W * 0.85, yHairline,  W * 0.22),
+        V(side * W * 0.85, yHairline, -W * 0.10),
+      ],
+      normal: V(side, 0, 0),
+    });
+  }
+
+  for (const side of [1, -1] as const) {
+    quads.push({
+      id: side === 1 ? "left_jaw" : "right_jaw",
+      pts: [
+        V(side * W * 0.14, yJawTop, zFrontPlane),
+        V(side * W * 0.52, yJawTop, zFrontPlane),
+        V(side * W * 0.40, yChin,   zFrontPlane),
+        V(side * W * 0.18, yChin,   zFrontPlane),
+      ],
+      normal: V(side * 0.35, 0, 1).normalize(),
+    });
+  }
+
+  for (const side of [1, -1] as const) {
+    quads.push({
+      id: side === 1 ? "left_neck" : "right_neck",
+      pts: [
+        V(side * W * 0.05, yNeckBot, zFrontPlane),
+        V(side * W * 0.32, yNeckBot, zFrontPlane),
+        V(side * W * 0.32, yNeckTop, zFrontPlane),
+        V(side * W * 0.05, yNeckTop, zFrontPlane),
+      ],
+      normal: V(side * 0.25, 0, 1).normalize(),
+    });
+  }
+
+  const out: Record<HeadRegionId, THREE.BufferGeometry | null> = {
+    forehead: null, left_temple: null, right_temple: null, left_jaw: null,
+    right_jaw: null, left_neck: null, right_neck: null, crown: null, back_head: null,
+  };
+  for (const q of quads) {
+    out[q.id] = quadToSurfacePatch(q, surface);
+  }
+  return out;
+}
+
+function quadToSurfacePatch(
+  quad: RegionQuad,
+  surface: THREE.Mesh,
+): THREE.BufferGeometry | null {
+  const N = 18;
+  const [p0, p1, p2, p3] = quad.pts;
+  const raycaster = new THREE.Raycaster();
+  const invNormal = quad.normal.clone().negate();
+  const originOffset = quad.normal.clone().multiplyScalar(3);
+  const grid: THREE.Vector3[] = new Array((N + 1) * (N + 1));
+
+  for (let j = 0; j <= N; j++) {
+    const v = j / N;
+    const left  = new THREE.Vector3().lerpVectors(p0, p3, v);
+    const right = new THREE.Vector3().lerpVectors(p1, p2, v);
+    for (let i = 0; i <= N; i++) {
+      const u = i / N;
+      const planar = new THREE.Vector3().lerpVectors(left, right, u);
+      const origin = planar.clone().add(originOffset);
+      raycaster.set(origin, invNormal);
+      const hits = raycaster.intersectObject(surface, false);
+      let point: THREE.Vector3;
+      if (hits.length > 0) {
+        const h = hits[0];
+        point = h.point.clone();
+        if (h.face) {
+          point.addScaledVector(h.face.normal, 0.006);
+        } else {
+          point.addScaledVector(quad.normal, 0.006);
+        }
+      } else {
+        point = planar;
+      }
+      grid[j * (N + 1) + i] = point;
+    }
+  }
+
+  const positions: number[] = [];
+  for (let j = 0; j < N; j++) {
+    for (let i = 0; i < N; i++) {
+      const a = grid[j * (N + 1) + i];
+      const b = grid[j * (N + 1) + i + 1];
+      const c = grid[(j + 1) * (N + 1) + i];
+      const d = grid[(j + 1) * (N + 1) + i + 1];
+      positions.push(a.x, a.y, a.z, b.x, b.y, b.z, d.x, d.y, d.z);
+      positions.push(a.x, a.y, a.z, d.x, d.y, d.z, c.x, c.y, c.z);
+    }
+  }
+
+  if (positions.length === 0) return null;
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(positions), 3));
+  g.computeVertexNormals();
+  return g;
+}
 
 /* ---------- React components ---------- */
 
