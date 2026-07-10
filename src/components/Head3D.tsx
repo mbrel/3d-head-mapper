@@ -248,7 +248,7 @@ function quadToSurfacePatch(
   const raycaster = new THREE.Raycaster();
   const invNormal = quad.normal.clone().negate();
   const originOffset = quad.normal.clone().multiplyScalar(3);
-  const grid: (THREE.Vector3 | null)[] = new Array((N + 1) * (N + 1));
+  const grid: THREE.Vector3[] = new Array((N + 1) * (N + 1));
 
   for (let j = 0; j <= N; j++) {
     const v = j / N;
@@ -260,7 +260,7 @@ function quadToSurfacePatch(
       const origin = planar.clone().add(originOffset);
       raycaster.set(origin, invNormal);
       const hits = raycaster.intersectObject(surface, false);
-      let point: THREE.Vector3 | null;
+      let point: THREE.Vector3;
       if (hits.length > 0) {
         const h = hits[0];
         point = h.point.clone();
@@ -270,7 +270,7 @@ function quadToSurfacePatch(
           point.addScaledVector(quad.normal, 0.006);
         }
       } else {
-        point = null;
+        point = planar;
       }
       grid[j * (N + 1) + i] = point;
     }
@@ -283,8 +283,8 @@ function quadToSurfacePatch(
       const b = grid[j * (N + 1) + i + 1];
       const c = grid[(j + 1) * (N + 1) + i];
       const d = grid[(j + 1) * (N + 1) + i + 1];
-      if (a && b && d) positions.push(a.x, a.y, a.z, b.x, b.y, b.z, d.x, d.y, d.z);
-      if (a && d && c) positions.push(a.x, a.y, a.z, d.x, d.y, d.z, c.x, c.y, c.z);
+      positions.push(a.x, a.y, a.z, b.x, b.y, b.z, d.x, d.y, d.z);
+      positions.push(a.x, a.y, a.z, d.x, d.y, d.z, c.x, c.y, c.z);
     }
   }
 

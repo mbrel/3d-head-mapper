@@ -1,43 +1,43 @@
+## Goal
+
+Get rid of the sawtooth / spiky perimeters on every region without changing anatomy, colours, states, camera or interaction. Only the code that produces each region's shape (its perimeter geometry) changes.
+
 ## Root cause
 
-`quadToSurfacePatch` in `src/components/Head3D.tsx` builds each region by raycasting a grid of points from a plane onto the head. For grid points whose ray misses the mesh (corners of the quad that sit outside the head silhouette), the code falls back to the planar position:
+Today each region's mesh is built in `paintRegions()` in `src/components/Head3D.tsx` by keeping every head triangle whose centroid falls inside an anatomical rule box. The perimeter of that set is whatever the underlying head triangulation happens to be, so the visible fill and hover/selected outline inherit the mesh's sawtooth, spikes and zigzags. `regionEdges` (which used to draw those jagged outlines as lines) is already unused, so the jaggedness the user sees is the fill's silhouette itself, not a separate line overlay.
 
-```
-} else {
-  point = planar;   // <- this is on the far projection plane, in empty space
-}
-```
+## Fix — replace per-region geometry with a clean polygonal patch
 
-Those fallback vertices sit on the flat projection plane (e.g. `zBackPlane = -W*1.2`, `yAbove = yTop+H*0.10`, `zFrontPlane = W*1.2`), which is why:
+Change ONLY the region geometry builder. Nothing else in the file is touched.
 
-- **Back of head** shows large flat planes behind the skull — corners of the back quad miss the mesh and fall back to `z = -W*1.2`.
-- **Crown** shows spikes/strips above and through the head — corners of the top quad miss and fall back to `y = yTop+H*0.10`, then triangles connect surface hits to those floating points.
-- **Right neck** shows a vertical plane in front of the neck — quad corners at `x = ±W*0.32` miss the narrow neck and fall back to `z = zFrontPlane`.
+1. Keep the current anatomical rules exactly as-is. Use them to compute, per region, the same axis-aligned footprint in head-local space they already imply:
+   - horizontal band `[yLo, yHi]`
+   - lateral band `[xLo, xHi]` (mirrored for left/right)
+   - front/back band `[zLo, zHi]`
+   No thresholds move; the footprint is what the current rules already carve out.
 
-Forehead, temples and jaw don't exhibit this because their quads sit fully inside the head silhouette, so every grid ray hits.
+2. For each region, define a small, intentional polygon in the natural 2D plane for that region (a handful of vertices — 4 to 6):
+   - forehead, back_head, crown → rectangle / trapezoid in the (x, y) plane
+   - left/right temple → trapezoid in the (x, y) plane, angled front edge
+   - left/right jaw → trapezoid in the (x, y) plane, diagonal lower-front edge
+   - left/right neck → rectangle in the (x, y) plane
+   Vertex count per region is fixed and small; no vertex is derived from the head triangulation, so no sawteeth are possible.
 
-## Fix — surface-only projection (single-helper change)
+3. Tessellate each polygon into a small fan/strip of triangles (still just a few triangles per region) and project every vertex onto the actual head surface by raycasting from outside the head toward the head centre through the vertex (the same technique `boundaryEdges` already uses via THREE.Raycaster). Vertices that miss the mesh fall back to their planar position — none of the current regions have that case because the footprints sit on the head.
 
-Change ONLY `quadToSurfacePatch`. No region quads, thresholds, mapping, colours, states, camera or selection logic are touched.
+4. Return this projected polygonal patch as `regions[id]`. Because the polygon covers the same footprint the old triangle bucket covered, the hit area, hover highlight and selected fill stay in exactly the same anatomical location and cover the same footprint — just with clean straight edges instead of a sawtooth silhouette.
 
-1. Replace the planar fallback with a miss marker: when the raycast returns no hit, record that grid cell as `null` instead of pushing a point on the projection plane.
-2. When tessellating the grid into triangles, emit a triangle only if all three of its vertices are surface hits. Any triangle touching a missed vertex is skipped, so no polygon can leave the head/neck surface.
-3. Keep the existing hit handling unchanged: use `h.point` offset by `h.face.normal * 0.006` to stay flush with the surface and avoid z-fighting.
-4. Keep the grid resolution (`N = 18`) so the silhouette of each region still follows its quad edges closely — corners that fall outside the head just get clipped instead of floating.
-
-Result:
-- Back of head, Crown and Right neck no longer emit any face that leaves the model surface; their footprint becomes the intersection of the current quad with the head silhouette.
-- Forehead, temples, jaw, left neck, left/right jaw remain visually identical because every grid ray already hits — nothing to skip.
-- Hit area, hover highlight and selected fill remain aligned with the visible region because the same geometry drives all three.
-
-## Verification
-
-- Load `/`, rotate the head 360° (front, both profiles, top, back, three-quarter views).
-- Confirm Back of head sits flush against the rear cranium with no flat panels behind it.
-- Confirm Crown sits as a cap on top of the head with no strips or spikes above or through it.
-- Confirm Right neck stays on the neck cylinder with no vertical plane floating in front.
-- Confirm the other six regions look unchanged and remain clickable in the same spots.
+5. Drop `regionEdges` and `boundaryEdges` entirely. They are already not rendered, and once regions are polygonal, no separate outline is needed.
 
 ## Files touched
 
-- `src/components/Head3D.tsx` — modify only `quadToSurfacePatch`.
+- `src/components/Head3D.tsx`
+  - Replace `paintRegions()` with the polygonal-patch builder described above.
+  - Remove `regionEdges` from `BuiltHead`, from `buildHead()`, from the cleanup effect in `HeadMesh`, and delete the now-unused `boundaryEdges()` helper.
+  - Do NOT change: `useHeadGeometry`, the loaded head mesh, `RegionMesh`, colours/opacity/hover/selected/pulse logic, `HEAD_REGION_IDS`, the anatomical thresholds themselves, `HeadMesh` render tree, `<Canvas>`, camera, `OrbitControls`.
+
+## Verification
+
+- Load `/`, confirm each region's fill footprint sits in the same spot as before.
+- Select each of the 9 regions and confirm the selected fill has clean straight/diagonal edges and clear corners with no spikes, sawteeth or zigzags.
+- Rotate around the head (front, both profiles, top, back) and confirm hit areas still respond in the same places.
