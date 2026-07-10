@@ -27,8 +27,8 @@ function classify(
     // Split the neck cylinder into left/right, exclude the very
     // front (throat) and very back (nape) centrelines.
     const ang = Math.atan2(z, x); // -PI..PI
-    const front = Math.abs(ang) < Math.PI * 0.18; // small front strip
-    const back = Math.abs(ang) > Math.PI * 0.82;  // small back strip
+    const front = Math.abs(ang) < Math.PI * 0.22;
+    const back = Math.abs(ang) > Math.PI * 0.78;
     if (front || back) return "none";
     if (y > L.yJawLine - 0.02) return "none"; // hidden inside jaw
     return x >= 0 ? "left_neck" : "right_neck";
@@ -38,46 +38,44 @@ function classify(
   const H = L.yTop - L.yChin;
   const hw = L.halfWidth;
 
-  // Crown — top cap of scalp only, avoid the sides.
-  if (y > L.yCrown && Math.abs(x) < hw * 0.72) {
+  // Crown — top cap of scalp only.
+  if (y > L.yCrown && Math.abs(x) < hw * 0.78 && z > -L.depthBack * 0.55) {
     return "crown";
   }
 
   // Back of head — posterior skull, above jaw line.
-  if (z < -L.depthBack * 0.15 && y > L.yJawLine) {
-    // Exclude the very top which is crown.
-    if (y < L.yCrown + 0.02) return "back_head";
-    // Even at crown height, if it's behind the ear line, prefer back_head.
-    if (z < -L.depthBack * 0.35) return "back_head";
+  if (z < -L.depthBack * 0.1 && y > L.yJawLine && y < L.yTop - 0.02) {
+    if (y < L.yCrown - 0.01 || z < -L.depthBack * 0.4) return "back_head";
   }
 
-  // Forehead — front, above brow, centred region only.
+  // Forehead — strictly above the brow, front-facing, centred; excludes hair sides.
   if (
-    z > L.depthFront * 0.35 &&
+    z > L.depthFront * 0.45 &&
     y > L.yBrow &&
-    y < L.yCrown &&
-    Math.abs(x) < hw * 0.6
+    y < L.yCrown - 0.01 &&
+    Math.abs(x) < hw * 0.5
   ) {
     return "forehead";
   }
 
   // Temples — lateral upper face between eye line and brow, in front of ear.
   if (
-    y > L.yEye &&
-    y < L.yCrown - H * 0.03 &&
-    Math.abs(x) > hw * 0.62 &&
-    z > -L.depthBack * 0.2
+    y > L.yEye - H * 0.02 &&
+    y < L.yBrow + H * 0.06 &&
+    Math.abs(x) > hw * 0.55 &&
+    z > -L.depthBack * 0.1 &&
+    z < L.depthFront * 0.65
   ) {
     return x >= 0 ? "left_temple" : "right_temple";
   }
 
-  // Jaw — lower lateral face, front-facing, below cheek line, above chin+neck.
+  // Jaw — lower lateral face, front-facing, below cheek line, above chin.
   if (
-    y < L.yCheek &&
-    y > L.yChin + H * 0.04 &&
-    z > -L.depthBack * 0.05 &&
-    Math.abs(x) > hw * 0.28 &&
-    Math.abs(x) < hw * 0.95
+    y < L.yCheek - H * 0.02 &&
+    y > L.yChin + H * 0.08 &&
+    z > 0 &&
+    Math.abs(x) > hw * 0.35 &&
+    Math.abs(x) < hw * 0.88
   ) {
     return x >= 0 ? "left_jaw" : "right_jaw";
   }
@@ -121,19 +119,10 @@ export function paintHeadRegions(
 
       // Boundary edge sampling — where a triangle straddles two named
       // regions, remember the shared edge for the delicate contour lines.
-      const emit = (
-        r1: Bucket, r2: Bucket,
-        x1: number, y1: number, z1: number,
-        x2: number, y2: number, z2: number,
-      ) => {
-        if (r1 !== r2 && r1 !== "none" && r2 !== "none") {
-          // Push both vertices slightly along their normals to avoid z-fight.
-          boundarySegments.push(x1, y1, z1, x2, y2, z2);
-        }
-      };
-      emit(ca, cb, ax, ay, az, bx, by, bz);
-      emit(cb, cc, bx, by, bz, cx, cy, cz);
-      emit(cc, ca, cx, cy, cz, ax, ay, az);
+      // No explicit boundary lines — the gap left by dropping mixed triangles
+      // is enough to read as a soft separation, and drawn segments were reading
+      // as a technical wireframe.
+      void ca; void cb; void cc;
 
       if (ca === "none" || ca !== cb || cb !== cc) continue;
 
