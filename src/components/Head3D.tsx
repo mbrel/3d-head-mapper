@@ -77,64 +77,10 @@ function buildHead(faceRaw: THREE.BufferGeometry): BuiltHead {
   const zFront = nb.max.z;
   const zBack = nb.min.z;
 
-  /* ---------- 2. cranium: ellipsoidal cap behind the face ---------- */
-  // Head radii — width, height, depth (front-to-back). Depth is large so the
-  // occiput is well behind the face plane, matching a real skull profile.
-  // Cranium sits BEHIND the face plane so the face mesh remains visible from the front.
-  const rx = xMax * 1.02;
-  const ryTop = yTop * 1.05;
-  const ryBot = Math.abs(yJaw) * 0.7;
-  const rzFront = xMax * 0.08;                    // barely pokes in front of ear line
-  const rzBack = Math.abs(zBack) + xMax * 1.15;   // deep occiput
-
-  const cranium = new THREE.SphereGeometry(1, 40, 28);
-  // shift the sphere origin backward, then non-uniformly scale
-  const cranShift = -xMax * 0.35;
-  // Convert to non-uniform ellipsoid with different +Z / -Z radii by editing positions.
-  {
-    const pos = cranium.attributes.position;
-    for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i);
-      const y = pos.getY(i);
-      const z = pos.getZ(i);
-      const ry = y >= 0 ? ryTop : ryBot;
-      const rz = z >= 0 ? rzFront : rzBack;
-      pos.setXYZ(i, x * rx, y * ry, z * rz + cranShift);
-    }
-    pos.needsUpdate = true;
-  }
-  cranium.computeVertexNormals();
-
-  /* ---------- 3. ears: small flattened ellipsoids on the sides ---------- */
-  const buildEar = (side: 1 | -1) => {
-    const ear = new THREE.SphereGeometry(1, 16, 12);
-    const yEar = (yBrow + yJaw) / 2 + (yTop - yBot) * 0.04;
-    const zEar = -xMax * 0.15; // ears sit slightly behind the face plane
-    const earPos = ear.attributes.position;
-    for (let i = 0; i < earPos.count; i++) {
-      const x = earPos.getX(i);
-      const y = earPos.getY(i);
-      const z = earPos.getZ(i);
-      // flat against skull, small oval, tucked back
-      earPos.setXYZ(i, x * 0.035, y * 0.11, z * 0.075);
-    }
-    earPos.needsUpdate = true;
-    ear.translate(side * xMax * 0.92, yEar, zEar);
-    ear.computeVertexNormals();
-    return ear;
-  };
-  const earL = buildEar(1);
-  const earR = buildEar(-1);
-
-  /* ---------- 4. neck: tapered cylinder below the jaw ---------- */
-  const neckR = xMax * 0.5;
-  const neckH = (yTop - yBot) * 0.35;
-  const neckTopY = yChin + 0.02;
-  const neck = new THREE.CylinderGeometry(neckR * 0.9, neckR * 1.05, neckH, 28, 2, true);
-  neck.translate(0, neckTopY - neckH / 2, -xMax * 0.1);
-
-  /* ---------- 5. merge everything into one geometry ---------- */
-  const parts = [face, cranium, earL, earR, neck].map((g) => {
+  /* ---------- 2. use the loaded model as-is (it already contains the
+     full head, ears, neck and shoulders). We do NOT add procedural
+     geometry on top — that produced a halo/helmet effect. ---------- */
+  const parts = [face].map((g) => {
     const cloned = g.clone();
     // Ensure they all have the same attributes: position + normal only
     const keep = ["position", "normal"];
