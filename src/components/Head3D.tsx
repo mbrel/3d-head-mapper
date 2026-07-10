@@ -282,8 +282,9 @@ function paintRegions(
     //    in front of the ears, on the side of the head.
     if (
       nSide > 0.4 &&
-      cy >= yJawTop + gap && cy <= yHairline - gap &&
-      ax >= xTempleIn
+      cy >= yBrow + gap && cy <= yHairline - gap &&
+      ax >= xTempleIn && ax <= xEarMin - gap &&
+      cz > -W * 0.15
     ) {
       (isLeft ? buckets.left_temple : buckets.right_temple).push(t);
       continue;
