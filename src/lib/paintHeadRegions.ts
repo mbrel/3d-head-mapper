@@ -44,7 +44,7 @@ function classify(
   }
 
   // Back of head — posterior skull only (well behind the ear line).
-  if (z < -L.depthBack * 0.35 && y > L.yJawLine + H * 0.05 && y <= L.yCrown + H * 0.02) {
+  if (z < -L.depthBack * 0.2 && y > L.yJawLine + H * 0.02 && y <= L.yCrown + H * 0.01) {
     return "back_head";
   }
 
@@ -61,10 +61,10 @@ function classify(
   // Temples — lateral band between eye line and brow, around the ear.
   if (
     y > L.yEye - H * 0.02 &&
-    y < L.yCrown &&
-    Math.abs(x) > hw * 0.5 &&
-    z > -L.depthBack * 0.3 &&
-    z < L.depthFront * 0.6
+    y < L.yCrown - H * 0.02 &&
+    Math.abs(x) > hw * 0.55 &&
+    z > -L.depthBack * 0.15 &&
+    z < L.depthFront * 0.5
   ) {
     return x >= 0 ? "left_temple" : "right_temple";
   }
