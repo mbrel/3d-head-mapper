@@ -93,24 +93,13 @@ function buildHead(faceRaw: THREE.BufferGeometry): BuiltHead {
   const full = mergePositions(parts);
   full.computeVertexNormals();
 
-  /* ---------- 6. paint region submeshes ---------- */
-  const regions = paintRegions(full, { yTop, yBot, yBrow, yJaw, yChin, xMax, zFront, zBack });
-
-  /* ---------- 7. boundary outlines for each region ---------- */
-  const regionEdges: Record<HeadRegionId, THREE.BufferGeometry | null> = {
-    forehead: null, left_temple: null, right_temple: null, left_jaw: null,
-    right_jaw: null, left_neck: null, right_neck: null, crown: null, back_head: null,
-  };
+  /* ---------- 6. build clean polygonal region patches ---------- */
   const surfaceMesh = new THREE.Mesh(full);
-  for (const id of HEAD_REGION_IDS) {
-    const g = regions[id];
-    if (g) regionEdges[id] = boundaryEdges(g, surfaceMesh);
-  }
+  const regions = buildRegionPatches(surfaceMesh, { yTop, yBot, xMax, zFront, zBack });
 
   return {
     full,
     regions,
-    regionEdges,
     bounds: { yTop, yBot, yBrow, yJaw, yChin, xMax },
   };
 }
