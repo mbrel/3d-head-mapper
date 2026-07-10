@@ -224,22 +224,21 @@ function paintRegions(
   const H         = yTop - yBot;
   const W         = b.xMax;
   const gap       = H * 0.012;
-  // Crown = only the very top cap of the loaded head model.
-  const yCrownBot = yTop - H * 0.05;
-  // Head-front anatomy — LeePerrySmith proportions (crown = 0.0, chin ~ 0.72)
+  // The loaded model is a full bust: head + neck + shoulders. Anatomy is
+  // measured as fractions of the full model height H, then anchored to yTop.
+  const yCrownBot = yTop - H * 0.05;   // very top cap only
   const yHairline = yTop - H * 0.12;
-  const yBrow     = yTop - H * 0.28;
-  const yJawTop   = yTop - H * 0.50;
-  const yChin     = yTop - H * 0.70;
-  // Neck (below yBot → cylinder)
-  const yNeckTop  = yBot - H * 0.02;
-  const yNeckBot  = yBot - H * 0.35;
-  const xForeheadMax = W * 0.35;
-  const xTempleIn = W * 0.30;
-  const xEarMin   = W * 0.72;
+  const yBrow     = yTop - H * 0.24;   // eyebrows
+  const yJawTop   = yTop - H * 0.38;   // cheekbones / top of jaw
+  const yChin     = yTop - H * 0.55;   // bottom of chin
+  const yNeckTop  = yTop - H * 0.55;   // below chin
+  const yNeckBot  = yTop - H * 0.78;   // where the neck meets the shoulders
+  const xForeheadMax = W * 0.30;
+  const xTempleIn = W * 0.28;
+  const xEarMin   = W * 0.68;
   const xEarMax   = W * 0.99;
-  const yEarLo    = yTop - H * 0.48;
-  const yEarHi    = yTop - H * 0.28;
+  const yEarLo    = yTop - H * 0.42;
+  const yEarHi    = yTop - H * 0.24;
 
   for (let t = 0; t < triCount; t++) {
     const i0 = t * 9;
@@ -290,7 +289,7 @@ function paintRegions(
     //    in front of the ears, on the side of the head.
     if (
       nSide > 0.35 &&
-      cy >= yBrow - H * 0.03 && cy <= yHairline &&
+      cy >= yJawTop && cy <= yHairline &&
       ax >= xTempleIn && ax <= xEarMin &&
       cz > -W * 0.05
     ) {
@@ -301,19 +300,20 @@ function paintRegions(
     // 5. Jaw — lower-lateral face (cheek + jawbone), face-forward only,
     //    excluding lips/chin centre and staying above the chin.
     if (
-      nFront > 0.3 &&
+      nFront > 0.25 &&
       cy >= yChin + gap && cy <= yJawTop - gap &&
-      ax >= W * 0.15 && ax <= W * 0.6 &&
+      ax >= W * 0.14 && ax <= W * 0.55 &&
       cz > -W * 0.05
     ) {
       (isLeft ? buckets.left_jaw : buckets.right_jaw).push(t);
       continue;
     }
 
-    // 6. Neck — front/side of the neck cylinder below the face.
+    // 6. Neck — front/side of the neck below the chin, above the shoulders.
     if (
       cy <= yNeckTop && cy >= yNeckBot &&
-      nUp > -0.3 && ax > W * 0.05 && cz > -W * 0.25
+      ax > W * 0.03 && ax < W * 0.35 &&
+      cz > -W * 0.15
     ) {
       (isLeft ? buckets.left_neck : buckets.right_neck).push(t);
       continue;
