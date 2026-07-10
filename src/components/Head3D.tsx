@@ -217,8 +217,8 @@ function buildRegionPatches(
   }
 
   for (const side of [1, -1] as const) {
-    const xInner = side * W * 0.05;
-    const xOuter = side * W * 0.32;
+    const xInner = side * W * 0.06;
+    const xOuter = side * W * 0.22;
     quads.push({
       id: side === 1 ? "left_neck" : "right_neck",
       pts: [
@@ -227,7 +227,7 @@ function buildRegionPatches(
         V(side === 1 ? xOuter : xInner, yNeckTop, zFrontPlane),
         V(side === 1 ? xInner : xOuter, yNeckTop, zFrontPlane),
       ],
-      normal: V(side * 0.25, 0, 1).normalize(),
+      normal: V(side * 0.35, 0, 1).normalize(),
     });
   }
 
@@ -250,7 +250,30 @@ function quadToSurfacePatch(
   const raycaster = new THREE.Raycaster();
   const invNormal = quad.normal.clone().negate();
   const originOffset = quad.normal.clone().multiplyScalar(3);
-  const grid: THREE.Vector3[] = new Array((N + 1) * (N + 1));
+  const backOriginOffset = quad.normal.clone().multiplyScalar(-3);
+  const grid: (THREE.Vector3 | null)[] = new Array((N + 1) * (N + 1));
+
+  // uv-space corner bevel: reject samples that fall inside a corner's
+  // square-of-side-r but outside the quarter circle of radius r centred
+  // at the inset corner point. Keeps straight edges, rounds only corners.
+  const r = 0.12;
+  const cornerMaskInside = (u: number, v: number): boolean => {
+    const corners: Array<[number, number]> = [
+      [0, 0], [1, 0], [1, 1], [0, 1],
+    ];
+    for (const [cu, cv] of corners) {
+      const du = Math.abs(u - cu);
+      const dv = Math.abs(v - cv);
+      if (du < r && dv < r) {
+        // inset corner centre is at (r,r) from the corner
+        const ex = r - du;
+        const ey = r - dv;
+        if (ex * ex + ey * ey > r * r) return false; // outside quarter-circle → cut
+        return true;
+      }
+    }
+    return true;
+  };
 
   for (let j = 0; j <= N; j++) {
     const v = j / N;
@@ -258,21 +281,35 @@ function quadToSurfacePatch(
     const right = new THREE.Vector3().lerpVectors(p1, p2, v);
     for (let i = 0; i <= N; i++) {
       const u = i / N;
+      if (!cornerMaskInside(u, v)) {
+        grid[j * (N + 1) + i] = null;
+        continue;
+      }
       const planar = new THREE.Vector3().lerpVectors(left, right, u);
-      const origin = planar.clone().add(originOffset);
-      raycaster.set(origin, invNormal);
-      const hits = raycaster.intersectObject(surface, false);
-      let point: THREE.Vector3;
-      if (hits.length > 0) {
-        const h = hits[0];
-        point = h.point.clone();
-        if (h.face) {
-          point.addScaledVector(h.face.normal, 0.006);
-        } else {
-          point.addScaledVector(quad.normal, 0.006);
-        }
+      // Cast from front side (along -normal) and back side (along +normal),
+      // pick the closest hit whose face faces the ray's origin — prevents
+      // tunneling to the opposite side of the model.
+      raycaster.set(planar.clone().add(originOffset), invNormal);
+      const hitsFront = raycaster.intersectObject(surface, false);
+      raycaster.set(planar.clone().add(backOriginOffset), quad.normal);
+      const hitsBack = raycaster.intersectObject(surface, false);
+      const pickFront = hitsFront.find((h) => !h.face || h.face.normal.dot(quad.normal) > 0);
+      const pickBack  = hitsBack.find((h)  => !h.face || h.face.normal.dot(quad.normal) > 0);
+      let chosen: THREE.Intersection | null = null;
+      if (pickFront && pickBack) {
+        chosen = pickFront.distance <= pickBack.distance ? pickFront : pickBack;
       } else {
-        point = planar;
+        chosen = pickFront ?? pickBack ?? null;
+      }
+      if (!chosen) {
+        grid[j * (N + 1) + i] = null;
+        continue;
+      }
+      const point = chosen.point.clone();
+      if (chosen.face) {
+        point.addScaledVector(chosen.face.normal, 0.006);
+      } else {
+        point.addScaledVector(quad.normal, 0.006);
       }
       grid[j * (N + 1) + i] = point;
     }
@@ -285,8 +322,8 @@ function quadToSurfacePatch(
       const b = grid[j * (N + 1) + i + 1];
       const c = grid[(j + 1) * (N + 1) + i];
       const d = grid[(j + 1) * (N + 1) + i + 1];
-      positions.push(a.x, a.y, a.z, b.x, b.y, b.z, d.x, d.y, d.z);
-      positions.push(a.x, a.y, a.z, d.x, d.y, d.z, c.x, c.y, c.z);
+      if (a && b && d) positions.push(a.x, a.y, a.z, b.x, b.y, b.z, d.x, d.y, d.z);
+      if (a && d && c) positions.push(a.x, a.y, a.z, d.x, d.y, d.z, c.x, c.y, c.z);
     }
   }
 
