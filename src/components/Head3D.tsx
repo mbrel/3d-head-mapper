@@ -150,6 +150,14 @@ function buildHead(faceRaw: THREE.BufferGeometry): BuiltHead {
 
   /* ---------- 6. paint region submeshes ---------- */
   const regions = paintRegions(full, { yTop, yBot, yBrow, yJaw, yChin, xMax, zFront, zBack });
+  if (typeof window !== "undefined") {
+    // eslint-disable-next-line no-console
+    console.log("[Head3D] bounds", { yTop, yBot, xMax });
+    for (const id of HEAD_REGION_IDS) {
+      // eslint-disable-next-line no-console
+      console.log("[Head3D] count", id, regions[id]?.attributes.position.count ?? 0);
+    }
+  }
 
   /* ---------- 7. boundary outlines for each region ---------- */
   const regionEdges: Record<HeadRegionId, THREE.BufferGeometry | null> = {
@@ -216,19 +224,19 @@ function paintRegions(
   const H         = yTop - yBot;
   const W         = b.xMax;
   const gap       = H * 0.012;
-  // Cranium (above yTop → crown)
-  const yCrownBot = yTop + H * 0.10;
+  // Crown = top of the loaded head model (the face mesh's own top).
+  const yCrownBot = yTop - H * 0.08;
   // Head-front anatomy — LeePerrySmith proportions (crown = 0.0, chin ~ 0.72)
-  const yHairline = yTop - H * 0.10;
-  const yBrow     = yTop - H * 0.22;
+  const yHairline = yTop - H * 0.12;
+  const yBrow     = yTop - H * 0.28;
   const yJawTop   = yTop - H * 0.50;
   const yChin     = yTop - H * 0.70;
   // Neck (below yBot → cylinder)
   const yNeckTop  = yBot - H * 0.02;
   const yNeckBot  = yBot - H * 0.35;
-  const xForeheadMax = W * 0.40;
-  const xTempleIn = W * 0.42;
-  const xEarMin   = W * 0.75;
+  const xForeheadMax = W * 0.35;
+  const xTempleIn = W * 0.30;
+  const xEarMin   = W * 0.72;
   const xEarMax   = W * 0.99;
   const yEarLo    = yTop - H * 0.48;
   const yEarHi    = yTop - H * 0.28;
@@ -254,7 +262,7 @@ function paintRegions(
     }
 
     // 1. Crown — top cap (upper cranium sphere).
-    if (cy > yCrownBot + gap && nUp > 0.5) {
+    if (cy > yCrownBot && nUp > 0.4) {
       buckets.crown.push(t);
       continue;
     }
@@ -281,10 +289,9 @@ function paintRegions(
     // 4. Temples — lateral strip from below hairline to top of jaw,
     //    in front of the ears, on the side of the head.
     if (
-      nSide > 0.4 &&
-      cy >= yBrow + gap && cy <= yHairline - gap &&
-      ax >= xTempleIn && ax <= xEarMin - gap &&
-      cz > -W * 0.15
+      cy >= yBrow - H * 0.03 && cy <= yHairline &&
+      ax >= xTempleIn && ax <= xEarMin &&
+      cz > -W * 0.25
     ) {
       (isLeft ? buckets.left_temple : buckets.right_temple).push(t);
       continue;
