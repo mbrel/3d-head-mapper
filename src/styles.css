@@ -63,7 +63,7 @@
 
 :root {
   --radius: 0.625rem;
-  --background: oklch(0.985 0.006 250);
+  --background: oklch(1 0 0);
   --foreground: oklch(0.32 0.03 255);
   --card: oklch(1 0 0);
   --card-foreground: oklch(0.129 0.042 264.695);
@@ -106,11 +106,13 @@
 }
 
 :root {
-  --surface: oklch(0.94 0.015 255);
+  /* Matches Headache Tracker's --intensity-1 (brand blue at 10% opacity). */
+  --surface: rgba(79, 134, 247, 0.10);
   --head-line: oklch(0.72 0.03 255);
-  --head-line-strong: oklch(0.55 0.04 255);
-  --head-selected: oklch(0.66 0.19 258);
-  --head-selected-glow: oklch(0.78 0.16 258);
+  --head-line-strong: oklch(0.50 0.05 255);
+  /* Matches the Headache Tracker's brand blue (--accent-base / --accent-hover). */
+  --head-selected: #4F86F7;
+  --head-selected-glow: #5A92FF;
 }
 
 .dark {

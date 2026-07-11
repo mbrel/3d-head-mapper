@@ -54,10 +54,7 @@ function Index() {
         <div className="grid gap-6 md:grid-cols-[1fr_260px]">
           <div
             className="relative aspect-square w-full overflow-hidden rounded-2xl border"
-            style={{
-              background:
-                "radial-gradient(60% 60% at 50% 45%, color-mix(in oklab, var(--head-selected) 6%, var(--background)) 0%, var(--background) 70%)",
-            }}
+            style={{ background: "var(--background)" }}
           >
             <Head3D selected={selected} onToggle={toggle} />
             <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 text-[11px] uppercase tracking-[0.18em] text-muted-foreground">

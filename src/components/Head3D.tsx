@@ -35,7 +35,6 @@ function useTokens() {
       lineStrong: toThreeColor(cssVar("--head-line-strong", "oklch(0.55 0.04 255)")),
       base: toThreeColor(cssVar("--surface", "oklch(0.94 0.015 255)")),
       selected: toThreeColor(cssVar("--head-selected", "oklch(0.66 0.19 258)")),
-      glow: toThreeColor(cssVar("--head-selected-glow", "oklch(0.78 0.16 258)")),
     }),
     [],
   );
@@ -223,66 +222,88 @@ function buildRegionDecals(
     contour: THREE.Vector2[];
   }> = [
     {
+      // Old bounds: X ±0.28W, Y between hairline (t0.12) and brow (t0.24).
+      // Depth tuned per-region (was a flat W*2 that punched through to the back of the head).
+      // Forehead is relatively flat, so a modest depth is enough.
       id: "forehead",
-      from:    V(0, Y(0.12), W * 4),
-      toward:  V(0, Y(0.12), 0),
+      from:    V(0, Y(0.18), W * 4),
+      toward:  V(0, Y(0.18), 0),
       direction: V(0, 0, -1),
       up:        V(0, 1, 0),
-      size:      V(W * 1.05, H * 0.12, W * 2),
+      size:      V(W * 0.66, H * 0.1714, W * 0.5),
       contour:   roundedRect(0.85, 0.7, 0.25),
     },
     {
+      // Old bounds: X/Z ±0.22W square footprint at the apex.
       id: "crown",
       from:    V(0, W * 6, 0),
       toward:  V(0, b.yTop, 0),
       direction: V(0, -1, 0),
       up:        V(0, 0, -1),
-      size:      V(W * 1.0, W * 0.9, H * 0.35),
+      size:      V(W * 0.5176, W * 0.55, H * 0.35),
       contour:   ellipse(0.85, 0.8),
     },
     {
+      // Old bounds: X ±0.26W, Y between crown-bottom (t0.06) and jaw-top-ish (t0.36).
+      // Depth tuned per-region (was a flat W*2 that punched through to the front of the head).
+      // The back of the skull is rounder than the forehead, so it gets a bit more depth.
       id: "back_head",
-      from:    V(0, Y(0.20), -W * 4),
-      toward:  V(0, Y(0.20), 0),
+      from:    V(0, Y(0.21), -W * 4),
+      toward:  V(0, Y(0.21), 0),
       direction: V(0, 0, 1),
       up:        V(0, 1, 0),
-      size:      V(W * 1.15, H * 0.20, W * 2),
+      size:      V(W * 0.6118, H * 0.3529, W * 0.6),
       contour:   roundedRect(0.85, 0.85, 0.35),
     },
   ];
 
   for (const side of [1, -1] as const) {
+    // Old bounds: side plane, Z 0.125W ± 0.175W, Y between hairline (t0.12) and brow (t0.24).
+    // Depth tuned per-region (was a flat W*2 that crossed to the opposite side).
+    // The temple wraps around a tightly curved part of the skull, so it needs more
+    // depth than a flat region — but still well short of reaching the other temple (~2W away).
     defs.push({
       id: side === 1 ? "left_temple" : "right_temple",
-      from:    V(side * W * 4, Y(0.22), W * 0.15),
-      toward:  V(0,             Y(0.22), W * 0.15),
+      from:    V(side * W * 4, Y(0.18), W * 0.125),
+      toward:  V(0,             Y(0.18), W * 0.125),
       direction: V(-side, 0, 0),
       up:        V(0, 1, 0),
-      size:      V(W * 0.7, H * 0.14, W * 2),
+      size:      V(W * 0.4667, H * 0.1412, W * 0.8),
       contour:   ellipse(0.75, 0.85),
     });
   }
 
   for (const side of [1, -1] as const) {
+    // Old bounds: front trapezoid, top half-width 0.20W, bottom half-width 0.11W,
+    // Y between jaw-top (t0.38) and chin (t0.55). Pulled more medial/forward (toward
+    // the teeth). The jaw wraps around the mandible in two directions at once
+    // (side-to-side AND down to the chin), so a single depth bump wasn't enough —
+    // instead the whole box is scaled up 1.5x and the contour scaled down 1/1.5x
+    // together, so the *visible* shape stays the same size but DecalGeometry gets
+    // much more clipping margin on every side, not just depth.
     defs.push({
       id: side === 1 ? "left_jaw" : "right_jaw",
-      from:    V(side * W * 2.2, Y(0.38), W * 2.5),
-      toward:  V(side * W * 0.40, Y(0.38), 0),
+      from:    V(side * W * 2.2, Y(0.50), W * 2.5),
+      toward:  V(side * W * 0.30, Y(0.50), W * 0.15),
       direction: new THREE.Vector3(-side * 0.7, 0, -1).normalize(),
       up:        V(0, 1, 0),
-      size:      V(W * 0.6, H * 0.14, W * 2),
-      contour:   trapezoid(side === 1 ? 0.85 : 0.85, side === 1 ? 0.55 : 0.55, 0.85, 0.15),
+      size:      V(W * 0.7059, H * 0.3, W * 1.05),
+      contour:   trapezoid(0.567, 0.313, 0.567, 0.10),
     });
   }
 
   for (const side of [1, -1] as const) {
+    // Old bounds: X 0.06W-0.22W (centre 0.14W, half-width 0.08W),
+    // Y between neck-top/chin (t0.55) and neck-bottom (t0.68).
+    // Depth tuned per-region (was a flat W*2 that punched through to the back of the neck).
+    // The neck is roughly cylindrical, so it needs a bit more depth than a flat region.
     defs.push({
       id: side === 1 ? "left_neck" : "right_neck",
-      from:    V(side * W * 1.0, Y(0.50), W * 3),
-      toward:  V(side * W * 0.15, Y(0.50), 0),
+      from:    V(side * W * 1.0, Y(0.615), W * 3),
+      toward:  V(side * W * 0.14, Y(0.615), 0),
       direction: new THREE.Vector3(-side * 0.35, 0, -1).normalize(),
       up:        V(0, 1, 0),
-      size:      V(W * 0.4, H * 0.16, W * 2),
+      size:      V(W * 0.1882, H * 0.1529, W * 0.6),
       contour:   roundedRect(0.85, 0.85, 0.15),
     });
   }
@@ -373,7 +394,7 @@ function drawContourTexture(
     ctx.fill();
   }
   if (opts.stroke) {
-    ctx.lineWidth = 10;
+    ctx.lineWidth = 2;
     ctx.lineJoin = "round";
     ctx.strokeStyle = "#ffffff";
     ctx.stroke();
@@ -431,26 +452,25 @@ type RegionMeshProps = {
   selected: boolean;
   onToggle: (id: HeadRegionId) => void;
   selectedColor: THREE.Color;
-  glowColor: THREE.Color;
   lineColor: THREE.Color;
 };
 
 function RegionMesh({
-  id, decal, selected, onToggle, selectedColor, glowColor, lineColor,
+  id, decal, selected, onToggle, selectedColor, lineColor,
 }: RegionMeshProps) {
   const fillMatRef = useRef<THREE.MeshBasicMaterial>(null);
   const outlineMatRef = useRef<THREE.MeshBasicMaterial>(null);
   const [hovered, setHovered] = useState(false);
 
-  useFrame(({ clock }) => {
-    const t = clock.getElapsedTime();
+  useFrame(() => {
     const fill = fillMatRef.current;
     const line = outlineMatRef.current;
     if (fill) {
       if (selected) {
-        const pulse = 0.5 + 0.5 * Math.sin(t * 2.2);
-        fill.color.copy(selectedColor).lerp(glowColor, pulse * 0.55);
-        fill.opacity = 0.55 + pulse * 0.2;
+        // Flat, static fill matching Headache Tracker's HEAD_AREA_SELECTED
+        // (var(--intensity-3), i.e. the brand blue at 30% opacity) — no pulse.
+        fill.color.copy(selectedColor);
+        fill.opacity = 0.3;
       } else if (hovered) {
         fill.color.copy(selectedColor);
         fill.opacity = 0.22;
@@ -580,7 +600,6 @@ function HeadMesh({ selected, onToggle }: HeadContentProps) {
             selected={selectedSet.has(id)}
             onToggle={onToggle}
             selectedColor={tokens.selected}
-            glowColor={tokens.glow}
             lineColor={tokens.lineStrong}
           />
         );
