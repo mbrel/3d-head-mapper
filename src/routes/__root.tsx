@@ -77,14 +77,21 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: "Lovable App" },
-      { name: "description", content: "Lovable Generated Project" },
-      { name: "author", content: "Lovable" },
-      { property: "og:title", content: "Lovable App" },
-      { property: "og:description", content: "Lovable Generated Project" },
+      { title: "3D Headache Map — Vagalume spike · Martina Pérez" },
+      {
+        name: "description",
+        content:
+          "Technical spike: a rotatable 3D head for selecting headache regions, using the Vagalume region model.",
+      },
+      { name: "author", content: "Martina Pérez" },
+      { property: "og:title", content: "3D Headache Map — Vagalume spike" },
+      {
+        property: "og:description",
+        content: "Rotate a line-drawn 3D head and tap regions to select them.",
+      },
       { property: "og:type", content: "website" },
+      { property: "og:url", content: "https://headmap.martinaperez.com/" },
       { name: "twitter:card", content: "summary_large_image" },
-      { name: "twitter:site", content: "@Lovable" },
     ],
     links: [
       {
@@ -92,6 +99,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
         href: appCss,
       },
       { rel: "icon", href: "/favicon.ico", type: "image/x-icon" },
+      { rel: "canonical", href: "https://headmap.martinaperez.com/" },
       { rel: "preconnect", href: "https://fonts.googleapis.com" },
       { rel: "preconnect", href: "https://fonts.gstatic.com", crossOrigin: "anonymous" },
       {

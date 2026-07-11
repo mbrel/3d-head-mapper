@@ -12,7 +12,7 @@ import {
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
-      { title: "3D Headache Map — Vagalume spike" },
+      { title: "3D Headache Map — Vagalume spike · Martina Pérez" },
       {
         name: "description",
         content:
