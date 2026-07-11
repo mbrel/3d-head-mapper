@@ -1,6 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useState, useCallback } from "react";
 import { Head3D } from "@/components/Head3D";
+import { PortfolioHeader } from "@/components/PortfolioHeader";
+import { PortfolioFooter } from "@/components/PortfolioFooter";
 import {
   HEAD_REGION_IDS,
   HEAD_REGION_LABELS,
@@ -37,6 +39,7 @@ function Index() {
 
   return (
     <div className="min-h-screen bg-background text-foreground">
+      <PortfolioHeader />
       <div className="mx-auto max-w-5xl px-6 py-10">
         <header className="mb-6">
           <p className="text-xs uppercase tracking-[0.2em] text-muted-foreground">
@@ -109,6 +112,7 @@ function Index() {
           </aside>
         </div>
       </div>
+      <PortfolioFooter />
     </div>
   );
 }

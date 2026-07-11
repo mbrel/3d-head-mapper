@@ -521,6 +521,7 @@ function RegionMesh({
           polygonOffsetUnits={-4}
           alphaTest={0.05}
           side={THREE.FrontSide}
+          toneMapped={false}
         />
       </mesh>
       {/* Outline decal — always visible, thin stroke from same contour. */}
@@ -537,6 +538,7 @@ function RegionMesh({
           polygonOffsetUnits={-6}
           alphaTest={0.05}
           side={THREE.FrontSide}
+          toneMapped={false}
         />
       </mesh>
     </group>
@@ -580,12 +582,12 @@ function HeadMesh({ selected, onToggle }: HeadContentProps) {
     <group rotation={[0, 0, 0]}>
       {/* Silhouette fill — near-background, mostly to occlude far-side lines */}
       <mesh geometry={built.full} raycast={() => null}>
-        <meshBasicMaterial color={tokens.base} transparent opacity={0.12} depthWrite />
+        <meshBasicMaterial color={tokens.base} transparent opacity={0.12} depthWrite toneMapped={false} />
       </mesh>
       {/* Anatomical contour lines */}
       {edges && (
         <lineSegments geometry={edges} renderOrder={2} raycast={() => null}>
-          <lineBasicMaterial color={tokens.lineStrong} transparent opacity={0.85} />
+          <lineBasicMaterial color={tokens.lineStrong} transparent opacity={0.85} toneMapped={false} />
         </lineSegments>
       )}
       {/* Selectable regions on the actual head surface */}
