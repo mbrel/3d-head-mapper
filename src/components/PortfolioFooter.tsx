@@ -1,7 +1,7 @@
 /** Footer matching the main portfolio site, so visitors can navigate to other places from this spike. */
 export function PortfolioFooter() {
   return (
-    <footer className="px-6 py-16">
+    <footer className="px-8 md:px-16 lg:px-24 py-16">
       <div className="flex flex-col md:flex-row justify-between items-start gap-12">
         <a
           href="https://martinaperez.com/"
