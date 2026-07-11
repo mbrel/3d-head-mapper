@@ -18,10 +18,10 @@ export const Route = createFileRoute("/")({
         content:
           "Technical spike: rotatable 3D head for selecting headache regions, using the Vagalume region model.",
       },
-      { property: "og:title", content: "3D Headache Map — Vagalume spike" },
+      { property: "og:title", content: "3D Headache Map — Vagalume spike · Martina Pérez" },
       {
         property: "og:description",
-        content: "Rotate a line-drawn 3D head and tap regions to select them.",
+        content: "Technical spike: rotatable 3D head for selecting headache regions, using the Vagalume region model.",
       },
     ],
   }),

@@ -81,17 +81,21 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       {
         name: "description",
         content:
-          "Technical spike: a rotatable 3D head for selecting headache regions, using the Vagalume region model.",
+          "Technical spike: rotatable 3D head for selecting headache regions, using the Vagalume region model.",
       },
       { name: "author", content: "Martina Pérez" },
-      { property: "og:title", content: "3D Headache Map — Vagalume spike" },
+      { property: "og:title", content: "3D Headache Map — Vagalume spike · Martina Pérez" },
       {
         property: "og:description",
-        content: "Rotate a line-drawn 3D head and tap regions to select them.",
+        content: "Technical spike: rotatable 3D head for selecting headache regions, using the Vagalume region model.",
       },
       { property: "og:type", content: "website" },
       { property: "og:url", content: "https://headmap.martinaperez.com/" },
       { name: "twitter:card", content: "summary_large_image" },
+      { name: "twitter:title", content: "3D Headache Map — Vagalume spike · Martina Pérez" },
+      { name: "twitter:description", content: "Technical spike: rotatable 3D head for selecting headache regions, using the Vagalume region model." },
+      { property: "og:image", content: "https://pub-bb2e103a32db4e198524a2e9ed8f35b4.r2.dev/a74088eb-cab6-43d8-a957-cf2b382923c5/id-preview-b8e61c15--39e47adb-8645-40d4-8ab6-137197710767.lovable.app-1783757592775.png" },
+      { name: "twitter:image", content: "https://pub-bb2e103a32db4e198524a2e9ed8f35b4.r2.dev/a74088eb-cab6-43d8-a957-cf2b382923c5/id-preview-b8e61c15--39e47adb-8645-40d4-8ab6-137197710767.lovable.app-1783757592775.png" },
     ],
     links: [
       {
