@@ -1,4 +1,4 @@
-import { Linkedin } from "lucide-react";
+import { LinkedinLogo } from "@phosphor-icons/react";
 
 /** Footer matching the main portfolio site: logo left, LinkedIn icon right (same as Brel Tools). */
 export function PortfolioFooter() {
@@ -18,7 +18,7 @@ export function PortfolioFooter() {
           rel="noopener noreferrer"
           className="text-foreground hover:text-foreground/50 transition-colors"
         >
-          <Linkedin size={20} />
+          <LinkedinLogo size={20} />
         </a>
       </div>
     </footer>
