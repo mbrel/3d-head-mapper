@@ -63,7 +63,7 @@
 
 :root {
   --radius: 0.625rem;
-  --background: oklch(0.98 0.008 255);
+  --background: oklch(1 0 0);
   --foreground: oklch(0.32 0.03 255);
   --card: oklch(1 0 0);
   --card-foreground: oklch(0.129 0.042 264.695);
@@ -106,8 +106,19 @@
 }
 
 :root {
-  /* Matches Headache Tracker's --intensity-1 (brand blue at 10% opacity). */
-  --surface: rgba(79, 134, 247, 0.10);
+  /* Preview of Vagalume's actual page/canvas treatment, pulled straight from
+     headache-tracker/src/index.css (--bg-home and --border-default), so this
+     spike shows roughly how it'll look once merged in rather than an
+     invented placeholder. */
+  --page-gradient: linear-gradient(to bottom, #FFFFFF 0%, #FFFFFF 0.3%, #F5F8FF 100%);
+  /* Lightened from #E3E8F3 — that was close enough in lightness to the ivory
+     fill that the two nearly canceled each other out. */
+  --canvas-surface: #F8FAFD;
+  /* Ivory/marfil, not blue. Paled and desaturated slightly (245,236,214 ->
+     247,243,233) — full opacity was making the original tone read too
+     yellow; this is a softer cream that should hold up better at full
+     strength. */
+  --surface: rgba(247, 243, 233, 1);
   --head-line: oklch(0.72 0.03 255);
   /* Desaturated (chroma 0.05 -> 0.01) so the base drawing no longer
      color-competes with --head-selected's blue; blue now reads as the

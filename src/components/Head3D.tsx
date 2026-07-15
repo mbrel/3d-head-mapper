@@ -310,21 +310,22 @@ function buildRegionDecals(
   }
 
   for (const side of [1, -1] as const) {
-    // Mandible only (body, angle, ramus), starting right at the cheek/jaw
-    // transition, anchor pushed forward per feedback. Box widened back out
-    // (0.48W -> 0.62W) — the previous narrow footprint didn't reach far
-    // enough posteriorly to cover the ramus (the part of the mandible that
-    // curves back up toward the ear), so DecalGeometry had no surface to
-    // draw on there and the outline looked open at the back instead of
-    // closing. Depth bumped further (0.95W -> 1.05W) for margin.
+    // Mandible body only — deliberately NOT trying to reach the ramus/angle
+    // near the ear anymore. A single flat decal box can't wrap that corner
+    // without over-extending the whole shape (since the decal texture is
+    // stretched across the full box footprint), which is what was pushing
+    // it into overlap territory with the neck/cervical regions at the back.
+    // Pulled forward and shrunk (0.62W -> 0.5W, less tilt) so it ends
+    // earlier — a smaller, fully-closed shape over the front mandible
+    // instead of a bigger one that reaches further but overlaps or gapes.
     defs.push({
       id: side === 1 ? "left_jaw" : "right_jaw",
       from:    V(side * W * 2.2, Y(0.50), W * 2.5),
-      toward:  V(side * W * 0.40, Y(0.53), W * 0.34),
-      direction: new THREE.Vector3(-side * 0.3, 0, -1).normalize(),
+      toward:  V(side * W * 0.38, Y(0.53), W * 0.36),
+      direction: new THREE.Vector3(-side * 0.18, 0, -1).normalize(),
       up:        V(0, 1, 0),
-      size:      V(W * 0.62, H * 0.24, W * 1.05),
-      contour:   roundedRect(0.55, 0.62, 0.22),
+      size:      V(W * 0.5, H * 0.22, W * 0.9),
+      contour:   roundedRect(0.5, 0.58, 0.2),
     });
   }
 
@@ -347,18 +348,19 @@ function buildRegionDecals(
     // New: posterior neck / cervical spine region — paraspinal muscles along
     // the cervical spine, mirroring left_neck/right_neck but on the back of
     // the neck. Sits directly below back_head_lower, same front/back split
-    // pattern as forehead vs. back_head_*. Box widened (0.24W -> 0.34W) and
-    // deepened (0.6W -> 0.72W) — the neck's cylindrical wrap wasn't fully
-    // contained by the old narrow footprint, leaving the outline open at
-    // its lateral edge.
+    // pattern as forehead vs. back_head_*. Anchor pushed further forward
+    // (toward Z 0 -> 0.18W) and depth deepened again (0.72W -> 0.95W) — the
+    // box's forward extent wasn't reaching the front transition where
+    // cervical meets neck/SCM, so that edge of the contour had no surface
+    // to render on. Corner radius bumped (0.2 -> 0.28) for a rounder shape.
     defs.push({
       id: side === 1 ? "left_cervical" : "right_cervical",
       from:    V(side * W * 1.0, Y(0.72), -W * 3),
-      toward:  V(side * W * 0.16, Y(0.72), 0),
+      toward:  V(side * W * 0.16, Y(0.72), W * 0.18),
       direction: new THREE.Vector3(-side * 0.3, 0, 1).normalize(),
       up:        V(0, 1, 0),
-      size:      V(W * 0.34, H * 0.24, W * 0.72),
-      contour:   roundedRect(0.8, 0.85, 0.2),
+      size:      V(W * 0.38, H * 0.24, W * 0.95),
+      contour:   roundedRect(0.8, 0.85, 0.28),
     });
   }
 
@@ -660,9 +662,11 @@ function HeadMesh({ selected, onToggle }: HeadContentProps) {
 
   return (
     <group rotation={[0, 0, 0]}>
-      {/* Silhouette fill — near-background, mostly to occlude far-side lines */}
+      {/* Silhouette fill, fully opaque — toThreeColor() only extracts RGB
+          from the CSS var, discarding its alpha channel, so this material's
+          own opacity is the real (and only) opacity control. */}
       <mesh geometry={built.full} raycast={() => null}>
-        <meshBasicMaterial color={tokens.base} transparent opacity={0.12} depthWrite toneMapped={false} />
+        <meshBasicMaterial color={tokens.base} transparent opacity={1} depthWrite toneMapped={false} />
       </mesh>
       {/* Anatomical contour lines. Hierarchy now comes from color (desaturated
           gray vs. blue), not opacity alone, so this can stay legible at 0.58
@@ -707,11 +711,11 @@ export function Head3D({ selected, onToggle }: HeadContentProps) {
         <OrbitControls
           enablePan={false}
           enableZoom={false}
-          // Tightened from [0.1pi, 0.9pi] so users can't tilt far enough to
-          // see the raw cut-off plane at the crown or the open neck base,
-          // where there's no selectable region anyway.
+          // Tightened again (0.75pi -> 0.62pi on the bottom) — the neck's
+          // raw cut-off base was still visible at 0.75pi. There's no
+          // selectable region down there anyway.
           minPolarAngle={Math.PI * 0.2}
-          maxPolarAngle={Math.PI * 0.75}
+          maxPolarAngle={Math.PI * 0.62}
           rotateSpeed={0.9}
         />
       </Canvas>

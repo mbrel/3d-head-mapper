@@ -38,7 +38,7 @@ function Index() {
   }, []);
 
   return (
-    <div className="min-h-screen bg-background text-foreground">
+    <div className="min-h-screen text-foreground" style={{ background: "var(--page-gradient)" }}>
       <PortfolioHeader />
       <div className="mx-auto max-w-5xl px-6 py-10">
         <header className="mb-6">
@@ -57,7 +57,7 @@ function Index() {
         <div className="grid gap-6 md:grid-cols-[1fr_260px]">
           <div
             className="relative aspect-square w-full overflow-hidden rounded-2xl border"
-            style={{ background: "var(--background)" }}
+            style={{ background: "var(--canvas-surface)" }}
           >
             <Head3D selected={selected} onToggle={toggle} />
             <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 text-[11px] uppercase tracking-[0.18em] text-muted-foreground">
