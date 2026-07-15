@@ -147,7 +147,7 @@ function trapezoid(topW: number, botW: number, h: number, r = 0.08): THREE.Vecto
   for (let i = 1; i <= n; i++) {
     const t = i / (n + 1);
     const a = Math.PI / 2 + t * Math.PI / 2;
-    pts.push(new THREE.Vector2(-topW + r + Math.cos(a) * r * 1.4, h - r + Math.sin(a) * r));
+    pts.push(new THREE.Vector2(-topW + r + Math.cos(a) * r, h - r + Math.sin(a) * r));
   }
   // left slope
   pts.push(new THREE.Vector2(-botW + r, -h + r));
@@ -170,7 +170,7 @@ function trapezoid(topW: number, botW: number, h: number, r = 0.08): THREE.Vecto
   for (let i = 1; i <= n; i++) {
     const t = i / (n + 1);
     const a = 0 + t * Math.PI / 2;
-    pts.push(new THREE.Vector2( topW - r + Math.cos(a) * r * 1.4, h - r + Math.sin(a) * r));
+    pts.push(new THREE.Vector2( topW - r + Math.cos(a) * r, h - r + Math.sin(a) * r));
   }
   return pts;
 }
@@ -180,6 +180,21 @@ function ellipse(w: number, h: number, n = 40): THREE.Vector2[] {
   for (let i = 0; i < n; i++) {
     const a = (i / n) * Math.PI * 2;
     pts.push(new THREE.Vector2(Math.cos(a) * w, Math.sin(a) * h));
+  }
+  return pts;
+}
+
+/**
+ * Ellipse perturbed by two low-frequency sine harmonics, so the outline
+ * reads as a natural, slightly irregular blob instead of a geometric oval.
+ * Deterministic (no randomness) and low-amplitude so it still closes cleanly.
+ */
+function organicOval(w: number, h: number, wobble = 0.06, n = 56): THREE.Vector2[] {
+  const pts: THREE.Vector2[] = [];
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2;
+    const r = 1 + wobble * Math.sin(a * 3 + 0.7) * 0.5 + wobble * Math.cos(a * 5 - 1.1) * 0.5;
+    pts.push(new THREE.Vector2(Math.cos(a) * w * r, Math.sin(a) * h * r));
   }
   return pts;
 }
@@ -234,26 +249,45 @@ function buildRegionDecals(
       contour:   roundedRect(0.85, 0.7, 0.25),
     },
     {
-      // Old bounds: X/Z ±0.22W square footprint at the apex.
+      // Enlarged ~12% vs. the first pass (both box and contour) per feedback
+      // that it read too small. Mildly irregular blob (organicOval) so the
+      // border doesn't look geometric. back_head_upper and the temples are
+      // pulled in slightly below to keep a clean handoff instead of a
+      // doubled-up overlap now that crown claims more of the scalp.
       id: "crown",
       from:    V(0, W * 6, 0),
       toward:  V(0, b.yTop, 0),
       direction: V(0, -1, 0),
       up:        V(0, 0, -1),
-      size:      V(W * 0.5176, W * 0.55, H * 0.35),
-      contour:   ellipse(0.85, 0.8),
+      size:      V(W * 0.58, W * 0.62, H * 0.42),
+      contour:   organicOval(0.9, 0.84, 0.06),
     },
     {
-      // Old bounds: X ±0.26W, Y between crown-bottom (t0.06) and jaw-top-ish (t0.36).
-      // Depth tuned per-region (was a flat W*2 that punched through to the front of the head).
-      // The back of the skull is rounder than the forehead, so it gets a bit more depth.
-      id: "back_head",
-      from:    V(0, Y(0.21), -W * 4),
-      toward:  V(0, Y(0.21), 0),
+      // Occipital half of the old "back_head": the upper, rounder part of the
+      // skull, just below the crown. Pulled down slightly (Y 0.23 -> 0.25)
+      // and shrunk a touch so the now-bigger crown doesn't double up with it.
+      // Depth bumped for margin (0.6W -> 0.75W).
+      id: "back_head_upper",
+      from:    V(0, Y(0.25), -W * 4),
+      toward:  V(0, Y(0.25), 0),
       direction: V(0, 0, 1),
       up:        V(0, 1, 0),
-      size:      V(W * 0.6118, H * 0.3529, W * 0.6),
-      contour:   roundedRect(0.85, 0.85, 0.35),
+      size:      V(W * 0.58, H * 0.24, W * 0.75),
+      contour:   roundedRect(0.85, 0.85, 0.32),
+    },
+    {
+      // Suboccipital region: new. Extends further down than the old back_head
+      // ever did, toward the upper cervical area, to cover the muscle
+      // attachments at the base of the skull where tension headaches often
+      // start. Meets back_head_upper above and the neck regions below.
+      // Depth bumped for margin (0.65W -> 0.8W).
+      id: "back_head_lower",
+      from:    V(0, Y(0.47), -W * 4),
+      toward:  V(0, Y(0.47), 0),
+      direction: V(0, 0, 1),
+      up:        V(0, 1, 0),
+      size:      V(W * 0.5647, H * 0.24, W * 0.8),
+      contour:   roundedRect(0.85, 0.8, 0.28),
     },
   ];
 
@@ -262,6 +296,8 @@ function buildRegionDecals(
     // Depth tuned per-region (was a flat W*2 that crossed to the opposite side).
     // The temple wraps around a tightly curved part of the skull, so it needs more
     // depth than a flat region — but still well short of reaching the other temple (~2W away).
+    // Contour trimmed slightly on top (0.85 -> 0.78) since the enlarged crown now
+    // reaches a bit further down and would otherwise double up at the seam.
     defs.push({
       id: side === 1 ? "left_temple" : "right_temple",
       from:    V(side * W * 4, Y(0.18), W * 0.125),
@@ -269,49 +305,90 @@ function buildRegionDecals(
       direction: V(-side, 0, 0),
       up:        V(0, 1, 0),
       size:      V(W * 0.4667, H * 0.1412, W * 0.8),
-      contour:   ellipse(0.75, 0.85),
+      contour:   ellipse(0.75, 0.78),
     });
   }
 
   for (const side of [1, -1] as const) {
-    // Old bounds: front trapezoid, top half-width 0.20W, bottom half-width 0.11W,
-    // Y between jaw-top (t0.38) and chin (t0.55). Pulled more medial/forward (toward
-    // the teeth). The jaw wraps around the mandible in two directions at once
-    // (side-to-side AND down to the chin), so a single depth bump wasn't enough —
-    // instead the whole box is scaled up 1.5x and the contour scaled down 1/1.5x
-    // together, so the *visible* shape stays the same size but DecalGeometry gets
-    // much more clipping margin on every side, not just depth.
+    // Mandible only (body, angle, ramus), starting right at the cheek/jaw
+    // transition, anchor pushed forward per feedback. Box widened back out
+    // (0.48W -> 0.62W) — the previous narrow footprint didn't reach far
+    // enough posteriorly to cover the ramus (the part of the mandible that
+    // curves back up toward the ear), so DecalGeometry had no surface to
+    // draw on there and the outline looked open at the back instead of
+    // closing. Depth bumped further (0.95W -> 1.05W) for margin.
     defs.push({
       id: side === 1 ? "left_jaw" : "right_jaw",
       from:    V(side * W * 2.2, Y(0.50), W * 2.5),
-      toward:  V(side * W * 0.30, Y(0.50), W * 0.15),
-      direction: new THREE.Vector3(-side * 0.7, 0, -1).normalize(),
+      toward:  V(side * W * 0.40, Y(0.53), W * 0.34),
+      direction: new THREE.Vector3(-side * 0.3, 0, -1).normalize(),
       up:        V(0, 1, 0),
-      size:      V(W * 0.7059, H * 0.3, W * 1.05),
-      contour:   trapezoid(0.567, 0.313, 0.567, 0.10),
+      size:      V(W * 0.62, H * 0.24, W * 1.05),
+      contour:   roundedRect(0.55, 0.62, 0.22),
     });
   }
 
   for (const side of [1, -1] as const) {
-    // Old bounds: X 0.06W-0.22W (centre 0.14W, half-width 0.08W),
-    // Y between neck-top/chin (t0.55) and neck-bottom (t0.68).
-    // Depth tuned per-region (was a flat W*2 that punched through to the back of the neck).
-    // The neck is roughly cylindrical, so it needs a bit more depth than a flat region.
+    // Anterior/lateral neck (front strip + SCM). Top edge pulled down
+    // slightly (0.72 unchanged) to keep a clean, non-overlapping handoff
+    // with the jaw's new, slightly higher bottom edge.
     defs.push({
       id: side === 1 ? "left_neck" : "right_neck",
-      from:    V(side * W * 1.0, Y(0.615), W * 3),
-      toward:  V(side * W * 0.14, Y(0.615), 0),
+      from:    V(side * W * 1.0, Y(0.72), W * 3),
+      toward:  V(side * W * 0.17, Y(0.72), 0),
       direction: new THREE.Vector3(-side * 0.35, 0, -1).normalize(),
       up:        V(0, 1, 0),
-      size:      V(W * 0.1882, H * 0.1529, W * 0.6),
-      contour:   roundedRect(0.85, 0.85, 0.15),
+      size:      V(W * 0.26, H * 0.24, W * 0.6),
+      contour:   roundedRect(0.8, 0.85, 0.2),
+    });
+  }
+
+  for (const side of [1, -1] as const) {
+    // New: posterior neck / cervical spine region — paraspinal muscles along
+    // the cervical spine, mirroring left_neck/right_neck but on the back of
+    // the neck. Sits directly below back_head_lower, same front/back split
+    // pattern as forehead vs. back_head_*. Box widened (0.24W -> 0.34W) and
+    // deepened (0.6W -> 0.72W) — the neck's cylindrical wrap wasn't fully
+    // contained by the old narrow footprint, leaving the outline open at
+    // its lateral edge.
+    defs.push({
+      id: side === 1 ? "left_cervical" : "right_cervical",
+      from:    V(side * W * 1.0, Y(0.72), -W * 3),
+      toward:  V(side * W * 0.16, Y(0.72), 0),
+      direction: new THREE.Vector3(-side * 0.3, 0, 1).normalize(),
+      up:        V(0, 1, 0),
+      size:      V(W * 0.34, H * 0.24, W * 0.72),
+      contour:   roundedRect(0.8, 0.85, 0.2),
+    });
+  }
+
+  for (const side of [1, -1] as const) {
+    // New: eye / orbital region. One decal per side covers the eyelids, the
+    // socket rim and reads as "behind the eye" for retro-orbital pain — the
+    // mesh has no separate eyelid/socket topology to target sub-parts
+    // individually, so this is a single symbolic area per side, same as the
+    // rest of the map. Depth widened (0.4W -> 0.6W) and height given a
+    // little more room (0.1H -> 0.13H) — the socket is a concavity behind
+    // the protruding brow bone, and the old shallow depth window couldn't
+    // contain both, leaving the outline open where the surface dipped
+    // outside the box.
+    defs.push({
+      id: side === 1 ? "left_eye" : "right_eye",
+      from:    V(side * W * 0.22, Y(0.295), W * 4),
+      toward:  V(side * W * 0.22, Y(0.295), 0),
+      direction: V(0, 0, -1),
+      up:        V(0, 1, 0),
+      size:      V(W * 0.34, H * 0.13, W * 0.6),
+      contour:   ellipse(0.85, 0.8),
     });
   }
 
   const out: Record<HeadRegionId, RegionDecal | null> = {
     forehead: null, left_temple: null, right_temple: null,
+    left_eye: null, right_eye: null,
     left_jaw: null, right_jaw: null, left_neck: null, right_neck: null,
-    crown: null, back_head: null,
+    left_cervical: null, right_cervical: null,
+    crown: null, back_head_upper: null, back_head_lower: null,
   };
 
   for (const def of defs) {
@@ -556,7 +633,10 @@ function HeadMesh({ selected, onToggle }: HeadContentProps) {
   const selectedSet = useMemo(() => new Set(selected), [selected]);
 
   const edges = useMemo(
-    () => (built ? new THREE.EdgesGeometry(built.full, 18) : null),
+    // Angle threshold raised 18deg -> 29deg to prune minor surface creases and
+    // keep only the structurally important lines, so the base drawing reads
+    // as fewer, more deliberate strokes instead of a busy wireframe.
+    () => (built ? new THREE.EdgesGeometry(built.full, 29) : null),
     [built],
   );
 
@@ -584,10 +664,12 @@ function HeadMesh({ selected, onToggle }: HeadContentProps) {
       <mesh geometry={built.full} raycast={() => null}>
         <meshBasicMaterial color={tokens.base} transparent opacity={0.12} depthWrite toneMapped={false} />
       </mesh>
-      {/* Anatomical contour lines */}
+      {/* Anatomical contour lines. Hierarchy now comes from color (desaturated
+          gray vs. blue), not opacity alone, so this can stay legible at 0.58
+          instead of being dimmed into illegibility. */}
       {edges && (
         <lineSegments geometry={edges} renderOrder={2} raycast={() => null}>
-          <lineBasicMaterial color={tokens.lineStrong} transparent opacity={0.85} toneMapped={false} />
+          <lineBasicMaterial color={tokens.lineStrong} transparent opacity={0.58} toneMapped={false} />
         </lineSegments>
       )}
       {/* Selectable regions on the actual head surface */}
@@ -625,8 +707,11 @@ export function Head3D({ selected, onToggle }: HeadContentProps) {
         <OrbitControls
           enablePan={false}
           enableZoom={false}
-          minPolarAngle={Math.PI * 0.1}
-          maxPolarAngle={Math.PI * 0.9}
+          // Tightened from [0.1pi, 0.9pi] so users can't tilt far enough to
+          // see the raw cut-off plane at the crown or the open neck base,
+          // where there's no selectable region anyway.
+          minPolarAngle={Math.PI * 0.2}
+          maxPolarAngle={Math.PI * 0.75}
           rotateSpeed={0.9}
         />
       </Canvas>

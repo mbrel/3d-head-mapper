@@ -109,7 +109,10 @@
   /* Matches Headache Tracker's --intensity-1 (brand blue at 10% opacity). */
   --surface: rgba(79, 134, 247, 0.10);
   --head-line: oklch(0.72 0.03 255);
-  --head-line-strong: oklch(0.50 0.05 255);
+  /* Desaturated (chroma 0.05 -> 0.01) so the base drawing no longer
+     color-competes with --head-selected's blue; blue now reads as the
+     only "interactive" color on the model. */
+  --head-line-strong: oklch(0.50 0.01 255);
   /* Matches the Headache Tracker's brand blue (--accent-base / --accent-hover). */
   --head-selected: #4F86F7;
   --head-selected-glow: #5A92FF;
