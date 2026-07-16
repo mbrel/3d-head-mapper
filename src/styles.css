@@ -110,20 +110,20 @@
      headache-tracker/src/index.css (--bg-home and --border-default), so this
      spike shows roughly how it'll look once merged in rather than an
      invented placeholder. */
-  --page-gradient: linear-gradient(to bottom, #FFFFFF 0%, #FFFFFF 0.3%, #F5F8FF 100%);
-  /* Lightened from #E3E8F3 — that was close enough in lightness to the ivory
-     fill that the two nearly canceled each other out. */
-  --canvas-surface: #F8FAFD;
-  /* Ivory/marfil, not blue. Paled and desaturated slightly (245,236,214 ->
-     247,243,233) — full opacity was making the original tone read too
-     yellow; this is a softer cream that should hold up better at full
-     strength. */
-  --surface: rgba(247, 243, 233, 1);
+  /* Warm, Vagalume-aligned page background — no cool blue stop, so the
+     canvas card doesn't look like a foreign patch. */
+  --page-gradient: linear-gradient(to bottom, #FFFFFF 0%, #FFFFFF 0.3%, #F5EFE1 100%);
+  /* Warm taupe canvas sits in the same warm family as the ivory head, but
+     ~10% darker so figure-on-ground reads clearly. */
+  --canvas-surface: #EDE6D8;
+  /* Slightly brighter ivory (was 247,243,233) so the lightness delta vs.
+     the new canvas is ~8% instead of ~2%. */
+  --surface: rgba(252, 247, 236, 1);
   --head-line: oklch(0.72 0.03 255);
-  /* Desaturated (chroma 0.05 -> 0.01) so the base drawing no longer
-     color-competes with --head-selected's blue; blue now reads as the
-     only "interactive" color on the model. */
-  --head-line-strong: oklch(0.50 0.01 255);
+  /* Warm dark taupe (not blue-gray) so contour lines live in the same
+     warm family as the fill, leaving selected-blue as the only cool =
+     the only "interactive" color on the model. */
+  --head-line-strong: oklch(0.38 0.02 60);
   /* Matches the Headache Tracker's brand blue (--accent-base / --accent-hover). */
   --head-selected: #4F86F7;
   --head-selected-glow: #5A92FF;
