@@ -197,151 +197,110 @@ function buildRegionDecals(
     contour: THREE.Vector2[];
   }> = [
     {
-      // Old bounds: X ±0.28W, Y between hairline (t0.12) and brow (t0.24).
-      // Depth tuned per-region (was a flat W*2 that punched through to the back of the head).
-      // Forehead is relatively flat, so a modest depth is enough.
       id: "forehead",
       from:    V(0, Y(0.18), W * 4),
       toward:  V(0, Y(0.18), 0),
       direction: V(0, 0, -1),
       up:        V(0, 1, 0),
-      size:      V(W * 0.66, H * 0.1714, W * 0.5),
-      contour:   roundedRect(0.85, 0.7, 0.25),
+      // Depth grown so no contour edge falls off the surface (was clipping
+      // at the top/temples). Contour envelope pulled inward (0.72 half-extent)
+      // so the drawn shape lives comfortably inside the projector frustum.
+      size:      V(W * 0.82, H * 0.22, W * 1.2),
+      contour:   organicBlob(0.72, 0.66, 1),
     },
     {
-      // Enlarged ~12% vs. the first pass (both box and contour) per feedback
-      // that it read too small. Mildly irregular blob (organicOval) so the
-      // border doesn't look geometric. back_head_upper and the temples are
-      // pulled in slightly below to keep a clean handoff instead of a
-      // doubled-up overlap now that crown claims more of the scalp.
       id: "crown",
       from:    V(0, W * 6, 0),
       toward:  V(0, b.yTop, 0),
       direction: V(0, -1, 0),
       up:        V(0, 0, -1),
-      size:      V(W * 0.58, W * 0.62, H * 0.42),
-      contour:   organicOval(0.9, 0.84, 0.06),
+      size:      V(W * 0.72, W * 0.78, H * 0.5),
+      contour:   organicBlob(0.75, 0.7, 2),
     },
     {
-      // Occipital half of the old "back_head": the upper, rounder part of the
-      // skull, just below the crown. Pulled down slightly (Y 0.23 -> 0.25)
-      // and shrunk a touch so the now-bigger crown doesn't double up with it.
-      // Depth bumped for margin (0.6W -> 0.75W).
       id: "back_head_upper",
       from:    V(0, Y(0.25), -W * 4),
       toward:  V(0, Y(0.25), 0),
       direction: V(0, 0, 1),
       up:        V(0, 1, 0),
-      size:      V(W * 0.58, H * 0.24, W * 0.75),
-      contour:   roundedRect(0.85, 0.85, 0.32),
+      size:      V(W * 0.7, H * 0.3, W * 1.4),
+      contour:   organicBlob(0.72, 0.72, 3),
     },
     {
-      // Suboccipital region: new. Extends further down than the old back_head
-      // ever did, toward the upper cervical area, to cover the muscle
-      // attachments at the base of the skull where tension headaches often
-      // start. Meets back_head_upper above and the neck regions below.
-      // Depth bumped for margin (0.65W -> 0.8W).
       id: "back_head_lower",
       from:    V(0, Y(0.47), -W * 4),
       toward:  V(0, Y(0.47), 0),
       direction: V(0, 0, 1),
       up:        V(0, 1, 0),
-      size:      V(W * 0.5647, H * 0.24, W * 0.8),
-      contour:   roundedRect(0.85, 0.8, 0.28),
+      size:      V(W * 0.68, H * 0.3, W * 1.4),
+      contour:   organicBlob(0.72, 0.68, 4),
     },
   ];
 
   for (const side of [1, -1] as const) {
-    // Old bounds: side plane, Z 0.125W ± 0.175W, Y between hairline (t0.12) and brow (t0.24).
-    // Depth tuned per-region (was a flat W*2 that crossed to the opposite side).
-    // The temple wraps around a tightly curved part of the skull, so it needs more
-    // depth than a flat region — but still well short of reaching the other temple (~2W away).
-    // Contour trimmed slightly on top (0.85 -> 0.78) since the enlarged crown now
-    // reaches a bit further down and would otherwise double up at the seam.
+    // Temple — pulled top down (Y0.18 -> Y0.20) so it doesn't collide with
+    // the eye region's new outward position. Depth widened to reach through
+    // the skull curvature without clipping.
     defs.push({
       id: side === 1 ? "left_temple" : "right_temple",
-      from:    V(side * W * 4, Y(0.18), W * 0.125),
-      toward:  V(0,             Y(0.18), W * 0.125),
+      from:    V(side * W * 4, Y(0.20), W * 0.125),
+      toward:  V(0,             Y(0.20), W * 0.125),
       direction: V(-side, 0, 0),
       up:        V(0, 1, 0),
-      size:      V(W * 0.4667, H * 0.1412, W * 0.8),
-      contour:   ellipse(0.75, 0.78),
+      size:      V(W * 0.55, H * 0.18, W * 1.8),
+      contour:   organicBlob(0.72, 0.72, 5, { mirror: side === -1 }),
     });
   }
 
   for (const side of [1, -1] as const) {
-    // Mandible body only — deliberately NOT trying to reach the ramus/angle
-    // near the ear anymore. A single flat decal box can't wrap that corner
-    // without over-extending the whole shape (since the decal texture is
-    // stretched across the full box footprint), which is what was pushing
-    // it into overlap territory with the neck/cervical regions at the back.
-    // Pulled forward and shrunk (0.62W -> 0.5W, less tilt) so it ends
-    // earlier — a smaller, fully-closed shape over the front mandible
-    // instead of a bigger one that reaches further but overlaps or gapes.
+    // Jaw — asymmetric taper preserves the mandible feel: narrow at the
+    // joint (top), wider at the chin (bottom).
     defs.push({
       id: side === 1 ? "left_jaw" : "right_jaw",
       from:    V(side * W * 2.2, Y(0.50), W * 2.5),
-      toward:  V(side * W * 0.38, Y(0.53), W * 0.36),
+      toward:  V(side * W * 0.38, Y(0.50), W * 0.36),
       direction: new THREE.Vector3(-side * 0.18, 0, -1).normalize(),
       up:        V(0, 1, 0),
-      size:      V(W * 0.5, H * 0.22, W * 0.9),
-      contour:   roundedRect(0.5, 0.58, 0.2),
+      size:      V(W * 0.6, H * 0.26, W * 1.8),
+      contour:   organicBlob(0.6, 0.66, 7, { taper: 0.22, mirror: side === -1 }),
     });
   }
 
   for (const side of [1, -1] as const) {
-    // Anterior/lateral neck (front strip + SCM). Top edge pulled down
-    // slightly (0.72 unchanged) to keep a clean, non-overlapping handoff
-    // with the jaw's new, slightly higher bottom edge.
     defs.push({
       id: side === 1 ? "left_neck" : "right_neck",
       from:    V(side * W * 1.0, Y(0.72), W * 3),
       toward:  V(side * W * 0.17, Y(0.72), 0),
       direction: new THREE.Vector3(-side * 0.35, 0, -1).normalize(),
       up:        V(0, 1, 0),
-      size:      V(W * 0.26, H * 0.24, W * 0.6),
-      contour:   roundedRect(0.8, 0.85, 0.2),
+      size:      V(W * 0.32, H * 0.3, W * 1.8),
+      contour:   organicBlob(0.7, 0.78, 9, { mirror: side === -1 }),
     });
   }
 
   for (const side of [1, -1] as const) {
-    // New: posterior neck / cervical spine region — paraspinal muscles along
-    // the cervical spine, mirroring left_neck/right_neck but on the back of
-    // the neck. Sits directly below back_head_lower, same front/back split
-    // pattern as forehead vs. back_head_*. Anchor pushed further forward
-    // (toward Z 0 -> 0.18W) and depth deepened again (0.72W -> 0.95W) — the
-    // box's forward extent wasn't reaching the front transition where
-    // cervical meets neck/SCM, so that edge of the contour had no surface
-    // to render on. Corner radius bumped (0.2 -> 0.28) for a rounder shape.
     defs.push({
       id: side === 1 ? "left_cervical" : "right_cervical",
       from:    V(side * W * 1.0, Y(0.72), -W * 3),
       toward:  V(side * W * 0.16, Y(0.72), W * 0.18),
       direction: new THREE.Vector3(-side * 0.3, 0, 1).normalize(),
       up:        V(0, 1, 0),
-      size:      V(W * 0.38, H * 0.24, W * 0.95),
-      contour:   roundedRect(0.8, 0.85, 0.28),
+      size:      V(W * 0.45, H * 0.3, W * 1.8),
+      contour:   organicBlob(0.7, 0.78, 11, { mirror: side === -1 }),
     });
   }
 
   for (const side of [1, -1] as const) {
-    // New: eye / orbital region. One decal per side covers the eyelids, the
-    // socket rim and reads as "behind the eye" for retro-orbital pain — the
-    // mesh has no separate eyelid/socket topology to target sub-parts
-    // individually, so this is a single symbolic area per side, same as the
-    // rest of the map. Depth widened (0.4W -> 0.6W) and height given a
-    // little more room (0.1H -> 0.13H) — the socket is a concavity behind
-    // the protruding brow bone, and the old shallow depth window couldn't
-    // contain both, leaving the outline open where the surface dipped
-    // outside the box.
+    // Eye / orbital — shifted outward (0.22W -> 0.30W) so the shape sits
+    // over the socket rim and brow, not the drawn eyeball itself.
     defs.push({
       id: side === 1 ? "left_eye" : "right_eye",
-      from:    V(side * W * 0.22, Y(0.295), W * 4),
-      toward:  V(side * W * 0.22, Y(0.295), 0),
+      from:    V(side * W * 0.30, Y(0.28), W * 4),
+      toward:  V(side * W * 0.30, Y(0.28), 0),
       direction: V(0, 0, -1),
       up:        V(0, 1, 0),
-      size:      V(W * 0.34, H * 0.13, W * 0.6),
-      contour:   ellipse(0.85, 0.8),
+      size:      V(W * 0.4, H * 0.16, W * 1.2),
+      contour:   organicBlob(0.75, 0.7, 13, { mirror: side === -1 }),
     });
   }
 
