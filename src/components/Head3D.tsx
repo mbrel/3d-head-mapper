@@ -291,16 +291,17 @@ function buildRegionDecals(
   }
 
   for (const side of [1, -1] as const) {
-    // Eye / orbital — shifted outward (0.22W -> 0.30W) so the shape sits
-    // over the socket rim and brow, not the drawn eyeball itself.
+    // Eye / orbital — anchored over the eye on the face front. Narrower
+    // horizontal footprint stops the decal before it curves around toward
+    // the temple; deeper projector guarantees a fully closed outline.
     defs.push({
       id: side === 1 ? "left_eye" : "right_eye",
-      from:    V(side * W * 0.30, Y(0.28), W * 4),
-      toward:  V(side * W * 0.30, Y(0.28), 0),
+      from:    V(side * W * 0.22, Y(0.28), W * 4),
+      toward:  V(side * W * 0.22, Y(0.28), 0),
       direction: V(0, 0, -1),
       up:        V(0, 1, 0),
-      size:      V(W * 0.4, H * 0.16, W * 1.2),
-      contour:   organicBlob(0.75, 0.7, 13, { mirror: side === -1 }),
+      size:      V(W * 0.30, H * 0.16, W * 1.8),
+      contour:   organicBlob(0.70, 0.66, 13, { mirror: side === -1 }),
     });
   }
 
