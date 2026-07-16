@@ -118,85 +118,45 @@ type RegionDef = {
   contour: THREE.Vector2[];
 };
 
-function roundedRect(w: number, h: number, r: number, n = 10): THREE.Vector2[] {
-  // Returns a rounded rectangle polygon centred at origin, half-extents (w, h).
-  const pts: THREE.Vector2[] = [];
-  const corners: Array<[number, number, number]> = [
-    [ w - r,  h - r, 0],           // top-right, angle 0 -> PI/2
-    [-w + r,  h - r, Math.PI / 2], // top-left
-    [-w + r, -h + r, Math.PI],     // bot-left
-    [ w - r, -h + r, Math.PI * 1.5], // bot-right
-  ];
-  for (const [cx, cy, a0] of corners) {
-    for (let i = 0; i <= n; i++) {
-      const a = a0 + (Math.PI / 2) * (i / n);
-      pts.push(new THREE.Vector2(cx + Math.cos(a) * r, cy + Math.sin(a) * r));
-    }
-  }
-  return pts;
-}
-
-function trapezoid(topW: number, botW: number, h: number, r = 0.08): THREE.Vector2[] {
-  // Rounded trapezoid centred at origin, height 2h.
-  const pts: THREE.Vector2[] = [];
-  const n = 5;
-  // top edge (right to left)
-  pts.push(new THREE.Vector2( topW - r,  h));
-  pts.push(new THREE.Vector2(-topW + r,  h));
-  // top-left corner
-  for (let i = 1; i <= n; i++) {
-    const t = i / (n + 1);
-    const a = Math.PI / 2 + t * Math.PI / 2;
-    pts.push(new THREE.Vector2(-topW + r + Math.cos(a) * r, h - r + Math.sin(a) * r));
-  }
-  // left slope
-  pts.push(new THREE.Vector2(-botW + r, -h + r));
-  // bottom-left corner
-  for (let i = 1; i <= n; i++) {
-    const t = i / (n + 1);
-    const a = Math.PI + t * Math.PI / 2;
-    pts.push(new THREE.Vector2(-botW + r + Math.cos(a) * r, -h + r + Math.sin(a) * r));
-  }
-  pts.push(new THREE.Vector2( botW - r, -h));
-  // bottom-right corner
-  for (let i = 1; i <= n; i++) {
-    const t = i / (n + 1);
-    const a = -Math.PI / 2 + t * Math.PI / 2;
-    pts.push(new THREE.Vector2( botW - r + Math.cos(a) * r, -h + r + Math.sin(a) * r));
-  }
-  // right slope
-  pts.push(new THREE.Vector2( topW - r, h - r));
-  // top-right corner
-  for (let i = 1; i <= n; i++) {
-    const t = i / (n + 1);
-    const a = 0 + t * Math.PI / 2;
-    pts.push(new THREE.Vector2( topW - r + Math.cos(a) * r, h - r + Math.sin(a) * r));
-  }
-  return pts;
-}
-
-function ellipse(w: number, h: number, n = 40): THREE.Vector2[] {
-  const pts: THREE.Vector2[] = [];
-  for (let i = 0; i < n; i++) {
-    const a = (i / n) * Math.PI * 2;
-    pts.push(new THREE.Vector2(Math.cos(a) * w, Math.sin(a) * h));
-  }
-  return pts;
-}
-
 /**
- * Ellipse perturbed by two low-frequency sine harmonics, so the outline
- * reads as a natural, slightly irregular blob instead of a geometric oval.
- * Deterministic (no randomness) and low-amplitude so it still closes cleanly.
+ * Freehand-looking closed contour: place K anchor points around an ellipse of
+ * half-extents (halfW, halfH), jitter each anchor's radius deterministically
+ * from `seed`, then smooth through them with a closed Catmull-Rom curve.
+ * Result is a soft, uneven-but-continuous loop — no straight edges, no
+ * uniform corners, always closed.
+ *
+ * - `taper` squeezes the top and expands the bottom (jaw shape).
+ * - `mirror` flips anchor X so left/right regions read as true mirrors.
  */
-function organicOval(w: number, h: number, wobble = 0.06, n = 56): THREE.Vector2[] {
-  const pts: THREE.Vector2[] = [];
-  for (let i = 0; i < n; i++) {
-    const a = (i / n) * Math.PI * 2;
-    const r = 1 + wobble * Math.sin(a * 3 + 0.7) * 0.5 + wobble * Math.cos(a * 5 - 1.1) * 0.5;
-    pts.push(new THREE.Vector2(Math.cos(a) * w * r, Math.sin(a) * h * r));
+function organicBlob(
+  halfW: number,
+  halfH: number,
+  seed = 0,
+  opts: { wobble?: number; taper?: number; mirror?: boolean; anchors?: number; n?: number } = {},
+): THREE.Vector2[] {
+  const K = opts.anchors ?? 8;
+  const wobble = opts.wobble ?? 0.09;
+  const taper = opts.taper ?? 0;
+  const mirror = opts.mirror ?? false;
+  const n = opts.n ?? 72;
+  const rand = (i: number) => {
+    const s = Math.sin((seed + 1) * 12.9898 + i * 78.233) * 43758.5453;
+    return s - Math.floor(s);
+  };
+  const anchors: THREE.Vector3[] = [];
+  for (let i = 0; i < K; i++) {
+    const a = (i / K) * Math.PI * 2;
+    const r = 1 + (rand(i) - 0.5) * 2 * wobble;
+    // taper > 0: narrow at top (sin(a)=1), wide at bottom (sin(a)=-1)
+    const xScale = 1 - taper * Math.sin(a);
+    let x = Math.cos(a) * halfW * r * xScale;
+    const y = Math.sin(a) * halfH * r;
+    if (mirror) x = -x;
+    anchors.push(new THREE.Vector3(x, y, 0));
   }
-  return pts;
+  const curve = new THREE.CatmullRomCurve3(anchors, true, "catmullrom", 0.5);
+  const pts3 = curve.getPoints(n);
+  return pts3.map((p) => new THREE.Vector2(p.x, p.y));
 }
 
 /**
