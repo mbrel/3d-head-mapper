@@ -120,7 +120,7 @@
   /* Idealized-skin tone: warm ivory with the faintest living warmth —
      deliberately between "skin" and "porcelain" so neither reading wins.
      Not pink (mannequin), not white (plaster), not gray (clay). */
-  --surface: #f5e6c8;
+  --surface: #f3ecdd;
   --head-line: oklch(0.72 0.03 255);
   /* Warm dark taupe (not blue-gray) so contour lines live in the same
      warm family as the fill, leaving selected-blue as the only cool =
