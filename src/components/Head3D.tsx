@@ -823,15 +823,30 @@ function HeadMesh({ selected, onToggle }: HeadContentProps) {
             Next step for whoever picks this up: remove onBeforeCompile,
             re-measure with real pixel sampling before touching any light
             numbers again. */}
+        {/* Handcrafted ceramic (warm ivory porcelain / matte alabaster).
+            - High roughness → matte, no glossy resin/plastic read.
+            - Very low specularIntensity + warm specularColor → highlights
+              stay broad and warm, never cold/blue, never mirror-like.
+            - Faint clearcoat with very high clearcoatRoughness → the soft,
+              finely-sanded ceramic "veil" highlight without gloss.
+            - Sheen kept extremely subtle for a breathing silhouette edge
+              (no shiny rim). Warm sheenColor keeps grazing tint ivory.
+            - envMapIntensity low so ambient fill is soft, not reflective.
+            - skinShaderPatch preserved: its wrap-diffuse softens the
+              light→shadow terminator, which is exactly the long tonal
+              gradient the ceramic brief asks for. */}
         <meshPhysicalMaterial
           color={tokens.base}
-          roughness={0.85}
+          roughness={0.95}
           metalness={0}
-          sheen={0.15}
-          sheenRoughness={0.7}
-          sheenColor="#fff4e4"
-          specularIntensity={0.3}
-          envMapIntensity={0.2}
+          sheen={0.08}
+          sheenRoughness={0.9}
+          sheenColor="#fff1dc"
+          specularIntensity={0.12}
+          specularColor="#fff0d8"
+          clearcoat={0.08}
+          clearcoatRoughness={0.85}
+          envMapIntensity={0.18}
           onBeforeCompile={skinShaderPatch}
         />
       </mesh>
@@ -892,9 +907,14 @@ export function Head3D({ selected, onToggle }: HeadContentProps) {
             Hemisphere is the primary ambient source — unlike the env map,
             it's normal-dependent (mixes sky/ground by surface-up dot
             product), so it adds a gradient instead of a flat floor. */}
-        <hemisphereLight args={["#fffaf4", "#d8c8b8", 0.3]} />
-        <directionalLight position={[2.6, 3, 1.8]} intensity={1.6} color="#fff6ec" />
-        <directionalLight position={[-2.5, 0.6, 2.2]} intensity={0.4} color="#ffe9d8" />
+        {/* Soft, neutral-warm lighting — realism should come from the
+            ceramic material, not from contrast. Warm hemisphere sky and a
+            slightly warmer ground bounce keep the whole object in the
+            ivory family; key light is broad and gentle, fill prevents the
+            shadow side from going cold. */}
+        <hemisphereLight args={["#fff6ea", "#e8d6c0", 0.45]} />
+        <directionalLight position={[2.6, 3, 1.8]} intensity={1.15} color="#fff2e2" />
+        <directionalLight position={[-2.5, 0.6, 2.2]} intensity={0.35} color="#ffe6d0" />
         <Suspense fallback={<Fallback />}>
           {/* Procedural environment (a plain white enclosing sphere baked
               into an env map) instead of an HDRI preset — presets fetch from
