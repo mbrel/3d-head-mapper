@@ -910,7 +910,7 @@ export function Head3D({ selected, onToggle }: HeadContentProps) {
         // sampling, but is restored here (rather than left at diagnostic-
         // test values) so the model at least renders at a normal brightness
         // while that bug is unresolved.
-        gl={{ toneMapping: THREE.ACESFilmicToneMapping, toneMappingExposure: 1.0 }}
+        gl={{ toneMapping: THREE.NeutralToneMapping, toneMappingExposure: 1.05 }}
       >
         {/* Product-photography lighting: one large soft key from front-upper
             (intended to read as "large" via the wrap-diffuse shader patch
@@ -925,9 +925,9 @@ export function Head3D({ selected, onToggle }: HeadContentProps) {
             slightly warmer ground bounce keep the whole object in the
             ivory family; key light is broad and gentle, fill prevents the
             shadow side from going cold. */}
-        <hemisphereLight args={["#fff6ea", "#e8d6c0", 0.45]} />
-        <directionalLight position={[2.6, 3, 1.8]} intensity={1.15} color="#fff2e2" />
-        <directionalLight position={[-2.5, 0.6, 2.2]} intensity={0.35} color="#ffe6d0" />
+        <hemisphereLight args={["#ffe9c8", "#d9b98a", 0.7]} />
+        <directionalLight position={[2.6, 3, 1.8]} intensity={1.25} color="#ffe6c2" />
+        <directionalLight position={[-2.5, 0.6, 2.2]} intensity={0.45} color="#ffd9a8" />
         <Suspense fallback={<Fallback />}>
           {/* Procedural environment (a plain white enclosing sphere baked
               into an env map) instead of an HDRI preset — presets fetch from
@@ -938,7 +938,7 @@ export function Head3D({ selected, onToggle }: HeadContentProps) {
           <Environment resolution={128}>
             <mesh scale={50}>
               <sphereGeometry args={[1, 32, 32]} />
-              <meshBasicMaterial color="#ffffff" side={THREE.BackSide} />
+              <meshBasicMaterial color="#ffe8c8" side={THREE.BackSide} />
             </mesh>
           </Environment>
           <HeadMesh selected={selected} onToggle={onToggle} />
