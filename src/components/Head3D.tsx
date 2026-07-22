@@ -925,9 +925,9 @@ export function Head3D({ selected, onToggle }: HeadContentProps) {
             slightly warmer ground bounce keep the whole object in the
             ivory family; key light is broad and gentle, fill prevents the
             shadow side from going cold. */}
-        <hemisphereLight args={["#fff4e2", "#e8d8bc", 0.55]} />
-        <directionalLight position={[2.6, 3, 1.8]} intensity={1.15} color="#fff1de" />
-        <directionalLight position={[-2.5, 0.6, 2.2]} intensity={0.35} color="#ffe8cf" />
+        <hemisphereLight args={["#fffaf0", "#efe4cf", 0.45]} />
+        <directionalLight position={[2.6, 3, 1.8]} intensity={1.05} color="#fff7ea" />
+        <directionalLight position={[-2.5, 0.6, 2.2]} intensity={0.3} color="#fff1de" />
         <Suspense fallback={<Fallback />}>
           {/* Procedural environment (a plain white enclosing sphere baked
               into an env map) instead of an HDRI preset — presets fetch from
@@ -938,7 +938,7 @@ export function Head3D({ selected, onToggle }: HeadContentProps) {
           <Environment resolution={128}>
             <mesh scale={50}>
               <sphereGeometry args={[1, 32, 32]} />
-              <meshBasicMaterial color="#fff2dc" side={THREE.BackSide} />
+              <meshBasicMaterial color="#fff8ea" side={THREE.BackSide} />
             </mesh>
           </Environment>
           <HeadMesh selected={selected} onToggle={onToggle} />
