@@ -88,5 +88,9 @@
     "typescript": "^5.8.3",
     "typescript-eslint": "^8.56.1",
     "vite": "^8.0.16"
+  },
+  "overrides": {
+    "@tanstack/router-generator": { "zod": "4.4.2" },
+    "@tanstack/start-plugin-core": { "zod": "4.4.2" }
   }
 }
