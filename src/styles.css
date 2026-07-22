@@ -113,12 +113,14 @@
   /* Warm, Vagalume-aligned page background — no cool blue stop, so the
      canvas card doesn't look like a foreign patch. */
   --page-gradient: linear-gradient(to bottom, #FFFFFF 0%, #FFFFFF 0.3%, #F5EFE1 100%);
-  /* Warm taupe canvas sits in the same warm family as the ivory head, but
-     ~10% darker so figure-on-ground reads clearly. */
-  --canvas-surface: #EDE6D8;
-  /* Slightly brighter ivory (was 247,243,233) so the lightness delta vs.
-     the new canvas is ~8% instead of ~2%. */
-  --surface: rgba(252, 247, 236, 1);
+  /* White — now that the head has real lighting/shading (soft sculptural
+     shadowing from the scene lights), separation from the canvas comes
+     from that shading itself, not from a taupe/ivory lightness gap. */
+  --canvas-surface: #FFFFFF;
+  /* Idealized-skin tone: warm ivory with the faintest living warmth —
+     deliberately between "skin" and "porcelain" so neither reading wins.
+     Not pink (mannequin), not white (plaster), not gray (clay). */
+  --surface: #f0e9db;
   --head-line: oklch(0.72 0.03 255);
   /* Warm dark taupe (not blue-gray) so contour lines live in the same
      warm family as the fill, leaving selected-blue as the only cool =
