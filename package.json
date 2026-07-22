@@ -90,7 +90,6 @@
     "vite": "^8.0.16"
   },
   "overrides": {
-    "@tanstack/router-generator": { "zod": "4.4.2" },
-    "@tanstack/start-plugin-core": { "zod": "4.4.2" }
+    "zod@4.4.3": "4.4.2"
   }
 }
