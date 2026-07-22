@@ -835,19 +835,32 @@ function HeadMesh({ selected, onToggle }: HeadContentProps) {
             - skinShaderPatch preserved: its wrap-diffuse softens the
               light→shadow terminator, which is exactly the long tonal
               gradient the ceramic brief asks for. */}
+        {/* Warm ivory porcelain / matte alabaster.
+            - roughness 0.78: matte, but not pure Lambert — leaves room for a
+              broad, gentle specular so light "wraps" as a long gradient
+              across the cheek/forehead instead of dying flat.
+            - clearcoat 0.15 + clearcoatRoughness 0.7: the finely-sanded
+              ceramic veil (very soft, no gloss).
+            - sheen kept extremely low with a warm tint: subtle silhouette
+              breath, never a shiny rim.
+            - specular warm, restrained: highlights read ivory, never blue.
+            - envMapIntensity moderate so the ambient wrap contributes soft
+              tonal fill without becoming reflective.
+            Note: skinShaderPatch removed — with the previous PBR shader
+            variable rename it was silently flattening the diffuse response
+            and killing the shading gradient across the face. */}
         <meshPhysicalMaterial
           color={tokens.base}
-          roughness={0.95}
+          roughness={0.78}
           metalness={0}
-          sheen={0.08}
-          sheenRoughness={0.9}
-          sheenColor="#fff1dc"
-          specularIntensity={0.12}
-          specularColor="#fff0d8"
-          clearcoat={0.08}
-          clearcoatRoughness={0.85}
-          envMapIntensity={0.18}
-          onBeforeCompile={skinShaderPatch}
+          sheen={0.06}
+          sheenRoughness={0.85}
+          sheenColor="#fff0d6"
+          specularIntensity={0.35}
+          specularColor="#ffeacc"
+          clearcoat={0.15}
+          clearcoatRoughness={0.7}
+          envMapIntensity={0.55}
         />
       </mesh>
       {/* Anatomical contour lines. Hierarchy now comes from color (desaturated
