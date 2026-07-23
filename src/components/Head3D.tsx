@@ -851,16 +851,16 @@ function HeadMesh({ selected, onToggle }: HeadContentProps) {
             and killing the shading gradient across the face. */}
         <meshPhysicalMaterial
           color={tokens.base}
-          roughness={0.78}
+          roughness={0.62}
           metalness={0}
-          sheen={0.06}
-          sheenRoughness={0.85}
-          sheenColor="#fff0d6"
-          specularIntensity={0.35}
-          specularColor="#ffeacc"
-          clearcoat={0.15}
-          clearcoatRoughness={0.7}
-          envMapIntensity={0.55}
+          sheen={0.04}
+          sheenRoughness={0.9}
+          sheenColor="#fbf6ee"
+          specularIntensity={0.22}
+          specularColor="#fbf6ee"
+          clearcoat={0.08}
+          clearcoatRoughness={0.85}
+          envMapIntensity={0.65}
         />
       </mesh>
       {/* Anatomical contour lines. Hierarchy now comes from color (desaturated
