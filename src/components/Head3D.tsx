@@ -918,7 +918,10 @@ export function Head3D({ selected, onToggle }: HeadContentProps) {
         // cutting off the neck/cervical selectable regions at the bottom
         // edge. This keeps the full neck in frame while still pushing most
         // of the shoulder blob below it.
-        camera={{ position: [0, 0.2, 2.9], fov: 32 }}
+        // Pulled in (z 2.9 -> 2.35) so the shoulders/torso extend past the
+        // canvas edges and the head/upper neck fill the composition. Angle
+        // and target unchanged.
+        camera={{ position: [0, 0.2, 2.35], fov: 32 }}
         dpr={[1, 2]}
         // ACES + moderate exposure. See the KNOWN UNRESOLVED BUG note on the
         // material above — this combination still measures flat via pixel
