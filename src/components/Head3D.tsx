@@ -314,7 +314,11 @@ function buildRegionDecals(
       toward:  V(0,             Y(0.20), W * 0.125),
       direction: V(-side, 0, 0),
       up:        V(0, 1, 0),
-      size:      V(W * 0.55, H * 0.18, W * 1.0),
+      // Depth 1.0W -> 0.7W: at 1.0W the box was reaching into the ear
+      // geometry and picking up cartilage folds as ghost stroke fragments
+      // (visible as small blue squiggles on/around the ear). Shallower box
+      // keeps the temple decal on the flank of the skull only.
+      size:      V(W * 0.55, H * 0.18, W * 0.7),
       contour:   organicBlob(0.72, 0.72, 5, { mirror: side === -1 }),
     });
   }
@@ -351,7 +355,11 @@ function buildRegionDecals(
       // side, the anchor-component culling in makeDecal can't remove it.
       // The shallower box severs that connection; audited: outline stays
       // fully closed and far-side capture drops 16% -> 0%.
-      size:      V(W * 0.32, H * 0.3, W * 0.6),
+      // Depth 0.6W -> 0.42W: at 0.6W the box occasionally reached across
+      // the neck's mid-line and left a small mirrored wedge fragment
+      // inside the opposite neck region. Anchor-component culling can't
+      // remove it (the neck cylinder is connected around the side).
+      size:      V(W * 0.32, H * 0.3, W * 0.42),
       contour:   organicBlob(0.7, 0.78, 9, { mirror: side === -1 }),
     });
   }
@@ -379,7 +387,11 @@ function buildRegionDecals(
   // eye too far medial (not actually over the eye); 0.22 (the original,
   // pre-audit value) was too far lateral and draped over the curving edge,
   // reading as oversized. 0.205 is the middle ground, verified visually.
-  const EYE_X_LEFT = 0.205;
+  // Left eye nudged outward (0.205 -> 0.218) so it centers on the orbital
+  // rim instead of drifting medially onto the nose bridge. Right stays at
+  // 0.19 — this is an asymmetric scan and the right orbital sits closer to
+  // the mid-line than the left.
+  const EYE_X_LEFT = 0.218;
   const EYE_X_RIGHT = 0.19;
   for (const side of [1, -1] as const) {
     const eyeX = side === 1 ? EYE_X_LEFT : EYE_X_RIGHT;
@@ -538,14 +550,13 @@ function drawContourTexture(
   contour: THREE.Vector2[],
   opts: { fill: boolean; stroke: boolean },
 ): THREE.CanvasTexture {
-  // Resolution doubled (512 -> 1024) and anisotropy raised (4 -> 16): some
-  // regions (jaw, cervical) need a steeply tilted projector to keep their
-  // outline closed (see their defs below), and an oblique projection angle
-  // stretches this flat texture unevenly across the curved surface — a
-  // low-res, low-anisotropy stroke shows that as visible pixelation/blocking,
-  // worst on the most-tilted regions. Both changes target exactly that
-  // grazing-angle sampling problem without touching the tilt itself.
-  const S = 1024;
+  // Resolution 1024 -> 2048: the jaw/cervical projectors are tilted
+  // aggressively to keep their outlines closed on the head silhouette,
+  // which stretches this flat texture unevenly across the curved surface.
+  // At 1024 the stroke was resolving into a visible sawtooth on the outer
+  // jaw edge; 2048 + a slightly thicker stroke + linear mipmapping smooths
+  // that back into a continuous curve without touching the projection.
+  const S = 2048;
   const canvas = document.createElement("canvas");
   canvas.width = S;
   canvas.height = S;
@@ -574,8 +585,9 @@ function drawContourTexture(
     ctx.fill();
   }
   if (opts.stroke) {
-    ctx.lineWidth = 3;
+    ctx.lineWidth = 5;
     ctx.lineJoin = "round";
+    ctx.lineCap = "round";
     ctx.strokeStyle = "#ffffff";
     ctx.stroke();
   }
@@ -583,6 +595,9 @@ function drawContourTexture(
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 16;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = true;
   tex.needsUpdate = true;
   return tex;
 }
@@ -903,7 +918,10 @@ export function Head3D({ selected, onToggle }: HeadContentProps) {
         // cutting off the neck/cervical selectable regions at the bottom
         // edge. This keeps the full neck in frame while still pushing most
         // of the shoulder blob below it.
-        camera={{ position: [0, 0.2, 2.9], fov: 32 }}
+        // Pulled in (z 2.9 -> 2.35) so the shoulders/torso extend past the
+        // canvas edges and the head/upper neck fill the composition. Angle
+        // and target unchanged.
+        camera={{ position: [0, 0.2, 2.35], fov: 32 }}
         dpr={[1, 2]}
         // ACES + moderate exposure. See the KNOWN UNRESOLVED BUG note on the
         // material above — this combination still measures flat via pixel
