@@ -855,9 +855,9 @@ function HeadMesh({ selected, onToggle }: HeadContentProps) {
           metalness={0}
           sheen={0.04}
           sheenRoughness={0.9}
-          sheenColor="#fbf6ee"
+          sheenColor="#f6f5f2"
           specularIntensity={0.22}
-          specularColor="#fbf6ee"
+          specularColor="#f6f5f2"
           clearcoat={0.08}
           clearcoatRoughness={0.85}
           envMapIntensity={0.65}
@@ -910,7 +910,7 @@ export function Head3D({ selected, onToggle }: HeadContentProps) {
         // sampling, but is restored here (rather than left at diagnostic-
         // test values) so the model at least renders at a normal brightness
         // while that bug is unresolved.
-        gl={{ toneMapping: THREE.NeutralToneMapping, toneMappingExposure: 1.05 }}
+        gl={{ toneMapping: THREE.NeutralToneMapping, toneMappingExposure: 1.0 }}
       >
         {/* Product-photography lighting: one large soft key from front-upper
             (intended to read as "large" via the wrap-diffuse shader patch
@@ -925,9 +925,9 @@ export function Head3D({ selected, onToggle }: HeadContentProps) {
             slightly warmer ground bounce keep the whole object in the
             ivory family; key light is broad and gentle, fill prevents the
             shadow side from going cold. */}
-        <hemisphereLight args={["#fffaf0", "#efe4cf", 0.45]} />
-        <directionalLight position={[2.6, 3, 1.8]} intensity={1.05} color="#fff7ea" />
-        <directionalLight position={[-2.5, 0.6, 2.2]} intensity={0.3} color="#fff1de" />
+        <hemisphereLight args={["#f8f8f6", "#eeece8", 0.45]} />
+        <directionalLight position={[2.6, 3, 1.8]} intensity={1.05} color="#ffffff" />
+        <directionalLight position={[-2.5, 0.6, 2.2]} intensity={0.3} color="#f6f5f2" />
         <Suspense fallback={<Fallback />}>
           {/* Procedural environment (a plain white enclosing sphere baked
               into an env map) instead of an HDRI preset — presets fetch from
@@ -938,7 +938,7 @@ export function Head3D({ selected, onToggle }: HeadContentProps) {
           <Environment resolution={128}>
             <mesh scale={50}>
               <sphereGeometry args={[1, 32, 32]} />
-              <meshBasicMaterial color="#fff8ea" side={THREE.BackSide} />
+              <meshBasicMaterial color="#f4f3ef" side={THREE.BackSide} />
             </mesh>
           </Environment>
           <HeadMesh selected={selected} onToggle={onToggle} />
