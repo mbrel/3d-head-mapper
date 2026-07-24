@@ -550,14 +550,13 @@ function drawContourTexture(
   contour: THREE.Vector2[],
   opts: { fill: boolean; stroke: boolean },
 ): THREE.CanvasTexture {
-  // Resolution doubled (512 -> 1024) and anisotropy raised (4 -> 16): some
-  // regions (jaw, cervical) need a steeply tilted projector to keep their
-  // outline closed (see their defs below), and an oblique projection angle
-  // stretches this flat texture unevenly across the curved surface — a
-  // low-res, low-anisotropy stroke shows that as visible pixelation/blocking,
-  // worst on the most-tilted regions. Both changes target exactly that
-  // grazing-angle sampling problem without touching the tilt itself.
-  const S = 1024;
+  // Resolution 1024 -> 2048: the jaw/cervical projectors are tilted
+  // aggressively to keep their outlines closed on the head silhouette,
+  // which stretches this flat texture unevenly across the curved surface.
+  // At 1024 the stroke was resolving into a visible sawtooth on the outer
+  // jaw edge; 2048 + a slightly thicker stroke + linear mipmapping smooths
+  // that back into a continuous curve without touching the projection.
+  const S = 2048;
   const canvas = document.createElement("canvas");
   canvas.width = S;
   canvas.height = S;
@@ -586,8 +585,9 @@ function drawContourTexture(
     ctx.fill();
   }
   if (opts.stroke) {
-    ctx.lineWidth = 3;
+    ctx.lineWidth = 5;
     ctx.lineJoin = "round";
+    ctx.lineCap = "round";
     ctx.strokeStyle = "#ffffff";
     ctx.stroke();
   }
@@ -595,6 +595,9 @@ function drawContourTexture(
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 16;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = true;
   tex.needsUpdate = true;
   return tex;
 }
