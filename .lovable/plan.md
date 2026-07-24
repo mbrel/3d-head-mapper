@@ -1,32 +1,20 @@
-## Fix eye regions: bring forward, trim back, close outline
+## Problem
 
-Scope: `src/components/Head3D.tsx`, eye region definition only (lines ~293–305). No other regions or files touched.
+The head reads as warm cream/beige (yellow-tinted) while the reference egg is a nearly-neutral cool off-white with only the faintest warm hint. The mismatch comes from three compounding warm tints layered on top of an already-warm surface color:
 
-### Changes
+1. `--surface` is `#e8e4de` — warmer than the egg's actual midtone.
+2. The scene lights (`hemisphereLight`, `directionalLight`) and `Environment` background are warm (`#fffaf0`, `#fff7ea`, `#fff8ea`).
+3. Material `sheenColor` / `specularColor` are warm ivory (`#fbf6ee`).
+4. The page background gradient ends in `#F5EFE1` (warm), which makes the head look even warmer by contrast.
 
-1. **Bring the shape forward over the eye itself**
-   - Anchor `x`: `±0.30 W` → `±0.22 W` so the projected shape sits over the eye/orbital rim on the face, not out on the temple.
+Re-sampling the egg reference more carefully: the body sits around `#EDEBE6` in the lit midtone, `#F2F0EC` on the highlight, and shadows fall to a neutral `#C8C4BE` — essentially a warm-gray porcelain, not a cream.
 
-2. **Reduce backward wrap**
-   - `size.x` (in-plane width of the projector box): `0.40 W` → `0.30 W`. This narrows the horizontal footprint so the decal stops before curving around the side of the head.
-   - Keep `direction: (0, 0, -1)` (front-facing projection) unchanged.
+## Changes (visual only, `src/components/Head3D.tsx` + `src/styles.css`)
 
-3. **Close the outline**
-   - `size.z` (projector depth): `1.2 W` → `1.8 W`, matching the depth used by temple/jaw/neck regions. The current depth is too shallow, so the contour clips where the face surface falls outside the projector frustum — that is what reads as an "open" shape. Extending depth guarantees the full closed loop lands on the mesh.
-   - Slightly shrink the contour envelope: `organicBlob(0.75, 0.70, …)` → `organicBlob(0.70, 0.66, …)` to keep a small safety margin inside the projector box after the size change.
+1. **Surface color** — shift `--surface` from `#e8e4de` to `#ecebe6` (near-neutral warm gray, matching egg midtone).
+2. **Lighting neutralization** — change hemisphere/key/environment colors from warm ivory to near-neutral daylight (`#ffffff` key, `#f8f8f6` hemisphere sky, `#eeece8` ground). Removes the yellow cast the lights are baking in.
+3. **Specular/sheen** — set `specularColor` and `sheenColor` to a neutral `#f6f5f2` so highlights don't push warm.
+4. **Tone mapping exposure** — nudge exposure from 1.05 → 1.0 so the whole model doesn't sit at the warm-bright end.
+5. Leave roughness / clearcoat / geometry / region system untouched — the volume shading is already right; only the hue is off.
 
-### Technical detail
-
-```text
-before: from V(±0.30W, Y(0.28),  4W)  size V(0.40W, 0.16H, 1.2W)  contour organicBlob(0.75, 0.70)
-after:  from V(±0.22W, Y(0.28),  4W)  size V(0.30W, 0.16H, 1.8W)  contour organicBlob(0.70, 0.66)
-```
-
-`toward` updates in lockstep with `from` on the x axis so the projection direction stays purely along −z.
-
-### Verification
-
-Playwright screenshots from front and 3/4 angles to confirm:
-- Both eye regions sit over the eyes/brow area, not the temples.
-- Outlines form a fully closed loop with no gap on the outer edge.
-- No overlap with the temple regions (temples remain at Y 0.20, eyes at Y 0.28).
+Result target: head reads as the same near-neutral porcelain as the egg, with volume coming from tonal falloff, not from warm color.

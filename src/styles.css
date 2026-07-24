@@ -121,7 +121,7 @@
      (~rgb(216,210,204)). Almost white but with a faint warm cast so the
      surface reads as material, not paper. Volume comes from lighting/shading,
      not from a strong base hue. */
-  --surface: #e8e4de;
+  --surface: #ecebe6;
   --head-line: oklch(0.72 0.03 255);
   /* Warm dark taupe (not blue-gray) so contour lines live in the same
      warm family as the fill, leaving selected-blue as the only cool =
