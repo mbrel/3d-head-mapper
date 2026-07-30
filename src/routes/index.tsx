@@ -76,7 +76,7 @@ function Index() {
           </h1>
           <p className="mt-2 max-w-xl text-sm text-muted-foreground">
             {mode === "selection"
-              ? "Drag to rotate. Tap a region on the front, sides or back of the head to select or deselect it. Region IDs match the existing 2D map."
+              ? "Drag to rotate. Tap a region on the front, sides or back of the head to select or deselect."
               : "Drag to rotate."}
           </p>
         </header>
@@ -84,44 +84,49 @@ function Index() {
         {/* Pain Representation Lab tabs — same underlying head + selection,
             four independent renderings of it (see HeadViewMode in
             Head3D.tsx). Switching tabs never clears `selected`. */}
-        <div className="mb-6 inline-flex gap-1 rounded-full border p-1">
-          {TABS.map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setMode(tab.id)}
-              className={
-                "rounded-full px-3 py-1.5 text-xs font-medium transition-colors " +
-                (mode === tab.id
-                  ? "bg-secondary text-foreground"
-                  : "text-muted-foreground hover:text-foreground")
-              }
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
-
-        {mode === "active" && (
-          <div className="mb-6 flex flex-wrap items-center gap-2">
-            {PAIN_VARIANTS.map((v) => (
+        <div className="mb-6 flex flex-wrap items-center gap-3">
+          <div className="inline-flex gap-1 rounded-full border p-1">
+            {TABS.map((tab) => (
               <button
-                key={v.id}
+                key={tab.id}
                 type="button"
-                onClick={() => setPainVariant(v.id)}
-                title={v.hint}
+                onClick={() => setMode(tab.id)}
                 className={
-                  "rounded-full border px-3 py-1.5 text-xs font-medium transition-colors " +
-                  (painVariant === v.id
-                    ? "border-transparent bg-secondary text-foreground"
+                  "rounded-full px-3 py-1.5 text-xs font-medium transition-colors " +
+                  (mode === tab.id
+                    ? "bg-secondary text-foreground"
                     : "text-muted-foreground hover:text-foreground")
                 }
               >
-                {v.label}
+                {tab.label}
               </button>
             ))}
           </div>
-        )}
+
+          {mode === "active" && (
+            <>
+              <div className="h-6 w-px bg-border" />
+              <div className="flex flex-wrap items-center gap-2">
+                {PAIN_VARIANTS.map((v) => (
+                  <button
+                    key={v.id}
+                    type="button"
+                    onClick={() => setPainVariant(v.id)}
+                    title={v.hint}
+                    className={
+                      "rounded-full border px-3 py-1.5 text-xs font-medium transition-colors " +
+                      (painVariant === v.id
+                        ? "border-transparent bg-secondary text-foreground"
+                        : "text-muted-foreground hover:text-foreground")
+                    }
+                  >
+                    {v.label}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+        </div>
 
         <div className="grid gap-6 md:grid-cols-[1fr_260px]">
           <div

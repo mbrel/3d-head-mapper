@@ -1146,7 +1146,28 @@ function drawPainVolumeMask(contour: THREE.Vector2[]): { tex: THREE.CanvasTextur
     maxR = Math.max(maxR, Math.hypot(dx, dy));
   }
 
+  // ctx.clip() to the raw contour (the previous approach) cuts the radial
+  // gradient off along the polygon's literal straight edges. The contour is
+  // an irregular/faceted polygon (an "organic blob", not a circle), while
+  // the gradient is perfectly circular — wherever a straight polygon edge
+  // falls inside the gradient's implied circle, the smooth falloff gets
+  // abruptly chopped along that straight line instead of continuing to
+  // fade. That reads as a hard rectangular/geometric patch inside the fog,
+  // most visible on elongated/faceted regions (e.g. the neck) and made much
+  // more visible once Current's overall opacity was raised (a hard edge
+  // that's invisible at low alpha becomes obvious at high alpha).
+  //
+  // Fix: feather the contour itself before using it as a mask, so its
+  // straight edges/corners are softened into curves BEFORE the gradient is
+  // applied — rather than clipping hard and hoping the gradient hides it.
+  // Technique: fill the polygon solid on its own, blurred (a soft-edged
+  // alpha silhouette), then composite the gradient through it with
+  // "source-in" (keep the gradient's pixels, but multiply by the
+  // silhouette's alpha) so the final result has the gradient's falloff AND
+  // the polygon's rough shape, with no hard straight seams anywhere.
+  const featherPx = S * 0.035;
   ctx.save();
+  ctx.filter = `blur(${featherPx}px)`;
   ctx.beginPath();
   for (let i = 0; i < contour.length; i++) {
     const p = contour[i];
@@ -1155,8 +1176,12 @@ function drawPainVolumeMask(contour: THREE.Vector2[]): { tex: THREE.CanvasTextur
     else ctx.lineTo(x, y);
   }
   ctx.closePath();
-  ctx.clip();
+  ctx.fillStyle = "white";
+  ctx.fill();
+  ctx.restore();
 
+  ctx.save();
+  ctx.globalCompositeOperation = "source-in";
   const grad = ctx.createRadialGradient(centerX, centerY, 0, centerX, centerY, maxR * 1.1);
   grad.addColorStop(0.0, "rgba(255,255,255,0.30)");
   grad.addColorStop(0.45, "rgba(255,255,255,0.24)");
@@ -1407,8 +1432,21 @@ function PainPatchMesh({
           // Compact value noise + 2-octave fbm — enough for an organic,
           // non-repeating-looking cloud texture at this scale. No center
           // point, no radial symmetry, nothing that reads as "a formula".
+          // sin(dot(p, ...))-based hashing (the previous version) is a
+          // classic trick but has two real weaknesses that both produce
+          // visible "geometric" artifacts: (1) sin() loses precision for
+          // moderately large arguments on GPU, and (2) even within its
+          // precise range, this exact formula is known to alias into
+          // faintly correlated/blocky patterns rather than true noise,
+          // because a single sin() of a linear combination doesn't
+          // decorrelate neighboring grid cells as well as it looks like it
+          // should. This "hash without sine" (fract/multiply only, no
+          // trig) avoids both: it stays precise over a much larger input
+          // range and doesn't have the same aliasing weakness.
           float hash(vec2 p) {
-            return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+            vec3 p3 = fract(vec3(p.x, p.y, p.x) * 0.1031);
+            p3 += dot(p3, p3.yzx + 33.33);
+            return fract((p3.x + p3.y) * p3.z);
           }
           float valueNoise(vec2 p) {
             vec2 i = floor(p);
@@ -1457,24 +1495,102 @@ function PainPatchMesh({
           float fogHeightRaw(vec2 uv, float t) {
             vec2 wind = normalize(vec2(1.0, 0.28));
             vec2 windPerp = vec2(-wind.y, wind.x);
-            // Speed raised (far/mid/near: 0.018/0.024/0.03 -> 0.05/0.09/0.15)
-            // and the spread between them widened, not just scaled evenly —
-            // distinct rates of change across the three layers is part of
-            // what makes the motion itself feel more alive, not just faster.
-            vec2 farOff = wind * (t * 0.05) + windPerp * (t * 0.008);
-            vec2 midOff = wind * (t * 0.09) + windPerp * (t * -0.02);
-            vec2 nearOff = wind * (t * 0.15) + windPerp * (t * 0.03);
-            float far = valueNoise(uv * 3.0 + farOff);
-            float mid = valueNoise(uv * 7.0 + midOff);
-            float near = valueNoise(uv * 13.0 + nearOff);
-            return far * 0.5 + mid * 0.32 + near * 0.18;
+            // t (uTime + uPhase) grows without bound for as long as the page
+            // stays open. Feeding that directly into farOff/midOff/nearOff
+            // meant the coordinates handed to valueNoise's hash grew
+            // unbounded too — and hash()'s sin(dot(p, ...)) loses precision
+            // on large inputs (a known limitation of this cheap sin-hash
+            // pattern), producing structured, non-random artifacts (visible
+            // as an axis-aligned line/rectangle where two neighboring grid
+            // cells stop hashing to properly-independent values). Wrapping
+            // wt with mod() keeps the hash input bounded indefinitely —
+            // period chosen large enough (1000) that the wrap itself is
+            // never visible as a jump, since it happens far outside any
+            // single animation cycle's timescale.
+            float wt = mod(t, 1000.0);
+
+            // Believability pass (Fog only): reverting the earlier
+            // demo-recording speed-up here AND going slower than the
+            // original tuning — "movement should be extremely slow" is an
+            // explicit goal now, closer to mist drifting than any kind of
+            // visible scroll. (Swell's own demo speed-up is untouched —
+            // this file only touches Fog per this request.)
+            //
+            // Different sub-areas of the SAME region now evolve somewhat
+            // independently instead of moving as one coherent mass — a
+            // coarse per-cell hash offsets each grid cell's own phase
+            // within the domain warp below, so neighboring patches drift
+            // slightly out of step with each other rather than in lockstep.
+            float cellPhase = hash(floor(uv * 2.0)) * 37.0;
+            float warpT = wt + cellPhase;
+
+            // Domain warp: a coarse, very slow, independent noise field
+            // perturbs the SAMPLING COORDINATE before the detail layers
+            // below read it. This is the difference between "a texture
+            // translating across the surface" and "mist reshaping itself
+            // in place" — the warp itself moves slowly enough (0.006/0.005)
+            // that its own motion is never separately noticeable; it just
+            // continuously reshapes what's underneath, which is what real
+            // drifting mist does (it doesn't scroll, it reforms).
+            // TEMP FOR DEMO RECORDING — warp speed 3x'd (0.006/0.005 ->
+            // 0.018/0.015) so the reshaping itself is visibly faster on
+            // video. REVERT to 0.006/0.005 after recording.
+            vec2 warpField = vec2(
+              valueNoise(uv * 1.1 + vec2(11.3, 2.7) + warpT * 0.018),
+              valueNoise(uv * 1.1 + vec2(4.1, 17.9) + warpT * 0.015)
+            ) - 0.5;
+            vec2 wuv = uv + warpField * 0.55;
+
+            // Speeds raised back up (0.025/0.045/0.075 -> 0.05/0.09/0.15,
+            // the original pre-"extremely slow" baseline) — that pass made
+            // the drift so slow it was hard to actually perceive as motion.
+            // "far" ALSO gets an extra speed boost of its own (0.05 -> 0.11)
+            // on top of that: at its low frequency (1.6), a given offset
+            // shifts the pattern only a little visually — a coarse, slow
+            // wave barely changes shape within a small region's footprint
+            // no matter how much time passes — so it needs proportionally
+            // MORE motion than the higher-frequency layers to actually
+            // read as moving at all, which turned out to be why nothing
+            // looked animated even though every uniform genuinely was
+            // updating every frame.
+            // TEMP FOR DEMO RECORDING — speeds 3x'd (0.11/0.09/0.15 ->
+            // 0.33/0.27/0.45, perp components scaled to match) so the
+            // drift reads clearly on video. REVERT to 0.11/0.09/0.15 and
+            // 0.018/-0.02/0.03 after recording.
+            vec2 farOff = wind * (wt * 0.33) + windPerp * (wt * 0.054);
+            vec2 midOff = wind * (wt * 0.27) + windPerp * (wt * -0.06);
+            vec2 nearOff = wind * (wt * 0.45) + windPerp * (wt * 0.09);
+            float far = valueNoise(wuv * 1.6 + farOff);
+            float mid = valueNoise(wuv * 5.0 + midOff);
+            float near = valueNoise(wuv * 11.0 + nearOff);
+            // Fourth, finer octave (freq 21) — gentle internal filaments/
+            // threads rather than a uniform cloud. Small weight (0.08),
+            // taken from "near"'s share, so the overall 0-1 range this
+            // function returns is essentially unchanged — this adds finer
+            // internal STRUCTURE, not more overall density/opacity.
+            float wisp = valueNoise(wuv * 21.0 + nearOff * 1.4);
+            // Weights rebalanced (far/mid/near/wisp: 0.54/0.26/0.12/0.08 ->
+            // 0.40/0.32/0.18/0.10) — "far" was the single biggest
+            // contributor AND, per the speed comment above, the layer that
+            // visually changes the least over time at its low frequency.
+            // Shifting weight toward mid/near/wisp (which genuinely do
+            // read as moving) means more of the FINAL visible signal
+            // actually animates, instead of being dominated by the
+            // near-static layer.
+            return far * 0.40 + mid * 0.32 + near * 0.18 + wisp * 0.10;
           }
           // Cheap 4-tap blur on top of the raw field — real fog billows
           // (soft, continuous) rather than reading as a height-map's
           // blotchy contour lines, which is what the raw field alone looked
           // like once its contrast was widened to actually be visible.
           float fogHeight(vec2 uv, float t) {
-            float blurEps = 0.025;
+            // Widened (0.025 -> 0.045) — dilutes any residual curvature kink
+            // at valueNoise's cell boundaries (see fogEps comment below)
+            // over a larger area before the derivative amplifies it, since
+            // the artifact was still appearing in some regions (e.g. large
+            // ones like the neck, where a cell boundary is more likely to
+            // land squarely inside the visible patch).
+            float blurEps = 0.045;
             float c = fogHeightRaw(uv, t);
             float n = fogHeightRaw(uv + vec2(0.0, blurEps), t);
             float s = fogHeightRaw(uv - vec2(0.0, blurEps), t);
@@ -1506,7 +1622,9 @@ function PainPatchMesh({
             // press) with a comparatively quicker release, instead of a
             // symmetric sine — that asymmetry is what reads as resistance
             // rather than a neutral pulse.
-            float growT = 0.5 + 0.5 * sin(pt * 0.35);
+            // TEMP FOR DEMO RECORDING — cycle sped up 3x (0.35 -> 1.05).
+            // REVERT to 0.35 after recording.
+            float growT = 0.5 + 0.5 * sin(pt * 1.05);
             float growthT = pow(growT, 0.45);
             // Non-uniform (was a uniform isotropic zoom — read as a balloon
             // inflating, not a morph). Sampling noise over the ANGLE around
@@ -1519,14 +1637,37 @@ function PainPatchMesh({
             // all.
             vec2 toCenter = vUv - uCenter;
             float angle = atan(toCenter.y, toCenter.x);
-            float dirNoise = fbm(vec2(cos(angle), sin(angle)) * 2.0 + pt * 0.02);
-            // Breathing: a real scale pulse now, not just opacity — plain
-            // and symmetric (no direction-varied noise, no resistance-
-            // biased easing like Swell has), synced to the SAME cycle as
-            // the opacity fade below (pt * 1.1) so it reads as one coherent
-            // inhale/exhale rather than two unrelated pulses. Small
-            // amplitude (8%) — a calm breath, not a swell.
-            float breatheGrowth = uPulse * 0.08 * (0.5 + 0.5 * sin(pt * 1.1));
+            // Same unbounded-time hash precision issue as fogHeightRaw
+            // (see its comment) — wrap pt before it drives noise sampling.
+            float dirNoise = fbm(vec2(cos(angle), sin(angle)) * 2.0 + mod(pt, 1000.0) * 0.02);
+            // Breathing: a STRAINED heartbeat now, not a sharp free one.
+            // The previous version (two quick Gaussian "lub-dub" spikes)
+            // read as a clean, unencumbered beat — snappy attack, snappy
+            // release. What's wanted instead is a beat that has to PUSH
+            // against something before it gets through: most of the cycle
+            // spent building tension slowly (the heart wanting to bump but
+            // held back), then a comparatively quick release once it
+            // breaks through — asymmetric, not a clean symmetric spike.
+            // Built as two pieces rather than one curve: a slow build
+            // (pow(t, 3.2) on the first ~70% of the cycle stays low for
+            // most of that stretch, only rising sharply right at the end
+            // — the held-back pressure finally giving way) followed by a
+            // quicker decay (pow(1-t, 1.4) on the remaining ~30% — once it
+            // breaks through, the release itself is NOT resisted, it's the
+            // buildup that was). Period also slowed substantially
+            // (1.4s -> 2.8s) — labored and slow, not a lively pulse.
+            float pulsePeriod = 2.8;
+            float pulseT = mod(pt, pulsePeriod) / pulsePeriod;
+            float buildFrac = 0.7;
+            float heartbeat;
+            if (pulseT < buildFrac) {
+              float t1 = pulseT / buildFrac;
+              heartbeat = pow(t1, 3.2);
+            } else {
+              float t2 = (pulseT - buildFrac) / (1.0 - buildFrac);
+              heartbeat = pow(1.0 - t2, 1.4);
+            }
+            float breatheGrowth = uPulse * 0.16 * heartbeat;
             // Current never grows/distorts the shape — see PainVariant's
             // docblock — so it contributes nothing to growth at all.
             // uGrowthScale: per-region multiplier (see growthScaleForId in
@@ -1541,13 +1682,51 @@ function PainPatchMesh({
             // Selection, since both consume the same decal.fillGeom).
             // Defaults to 1.0 everywhere else — no other region's growth
             // changes at all.
-            float growth = growthT * (0.4 + 1.3 * dirNoise) * uDrift * 0.34 * uGrowthScale
+            // TEMP FOR DEMO RECORDING — amplitude raised (0.34 -> 0.55) so
+            // the swell/recede is clearly visible on video. REVERT to 0.34
+            // after recording.
+            float growth = growthT * (0.4 + 1.3 * dirNoise) * uDrift * 0.55 * uGrowthScale
               + breatheGrowth;
             vec2 grownUv = uCenter + toCenter / (1.0 + growth);
 
+            // Current (Fog) only: let the boundary itself fray instead of
+            // staying perfectly locked to the mask's fixed silhouette. Every
+            // other variant (including Fog until now) samples the mask at
+            // exactly grownUv, which means the OUTER SHAPE never changes —
+            // only the texture moving inside a fixed container does. That's
+            // precisely what reads as "a material applied to a shape"
+            // rather than "gas occupying space": real smoke's silhouette is
+            // never a static boundary, wisps escape and recede unevenly.
+            // Warping the SAMPLING of the mask (not the mask itself) with
+            // the same height field used for the lighting/motion above
+            // means the fraying correlates with the visible wisp shapes —
+            // an edge that pushes out exactly where a noise "peak" is,
+            // recedes where it's a "valley" — rather than being a random,
+            // unrelated distortion.
+            // Frequency raised (0.9 -> 6.0): at 0.9 the perturbation varies
+            // so slowly across a single small region that it just shifted
+            // the WHOLE shape uniformly, rather than fraying the perimeter
+            // — a wavelength much longer than the blob itself can't
+            // produce several independent wisps around its edge. 6.0 gives
+            // multiple independent bumps/dips around the boundary instead.
+            //
+            // Also now scaled by edgeZone (0 at the dense core, up to 1 at
+            // and beyond the visible edge — from a first, unperturbed mask
+            // sample) rather than applied uniformly everywhere: the
+            // request was a fixed, legible CORE with a loose, fraying EDGE,
+            // not the whole region wobbling in place.
+            float mask0 = texture2D(uMask, grownUv).a;
+            float norm0 = clamp(mask0 / 0.30, 0.0, 1.0);
+            float edgeZone = 1.0 - norm0;
+            vec2 frayNoise = vec2(
+              fogHeightRaw(vUv * 6.0 + vec2(37.1, 5.3), pt) - 0.5,
+              fogHeightRaw(vUv * 6.0 + vec2(9.7, 71.4), pt) - 0.5
+            );
+            vec2 fraySample = grownUv + frayNoise * 0.22 * uCurrent * edgeZone;
+
             // Alpha comes from the mask, which already bakes in Vagalume's
             // real intensity-3/2/1 opacities (0.30 peak).
-            float mask = texture2D(uMask, grownUv).a;
+            float mask = texture2D(uMask, fraySample).a;
             float norm = clamp(mask / 0.30, 0.0, 1.0);
             // Drift: an extra exponent pushes the falloff to fade
             // earlier/harder toward the rim, so the edge reads as soft and
@@ -1559,14 +1738,30 @@ function PainPatchMesh({
             // nothing than fading behind a surface. Only affects the outer
             // falloff — norm=1 at the true center stays 1 regardless of
             // exponent, so the dense core is unaffected either way.
-            float edgeExp = 1.0 + uDrift * 0.85 + uCurrent * 1.7;
+            // Edge falloff raised back up a bit (0.6 -> 1.3) — 0.6 fixed
+            // "hard to tell if selected" by keeping the rim too solid, but
+            // that made the whole blob read as a fairly hard-edged disc
+            // rather than something dispersing at its edges. 1.3 sits
+            // between that and the original 1.7 (which faded so hard the
+            // region was easy to miss): the CENTER's intensity is
+            // untouched either way (norm=1 at the true center always stays
+            // 1, only the outer falloff shape changes), so this only makes
+            // the rim itself fade more gradually into transparency —
+            // "subtler at the edges, same in the middle".
+            float edgeExp = 1.0 + uDrift * 0.85 + uCurrent * 1.3;
             norm = pow(norm, edgeExp);
-            // Peak raised for Current specifically (0.30 -> 0.5) so the fog
-            // effect itself is easier to actually see — every other variant
-            // stays at Vagalume's real intensity-3 (0.30).
-            float basePeak = mix(0.30, 0.5, uCurrent);
+            // Peak eased back down (0.68 -> 0.52) — 0.68 read as an opaque
+            // layer painted ON the surface; softer/more translucent lets
+            // more of the surface show through, which is what makes
+            // something feel like it's glowing/floating BENEATH the
+            // surface rather than sitting on top of it in 2D.
+            float basePeak = mix(0.30, 0.52, uCurrent);
             float shaped = norm * basePeak;
-            float breathe = 1.0 - uPulse * 0.3 * (0.5 + 0.5 * sin(pt * 1.1));
+            // Reuses the same strained-heartbeat curve as breatheGrowth
+            // above (not a separate sin()) so the opacity dip and the
+            // scale pulse land on the exact same build-then-release beat —
+            // one coherent heartbeat, not two independently-timed pulses.
+            float breathe = 1.0 - uPulse * 0.45 * heartbeat;
             // Current: volumetric fog now, not liquid — replaces that
             // entirely (this variant keeps getting redesigned, which is
             // fine; its whole job is exploring options). "3D within the
@@ -1583,7 +1778,10 @@ function PainPatchMesh({
             // fixed light direction — the fog's peaks and valleys actually
             // catch light and fall into shadow the way real fog volume
             // does, instead of just varying in flat opacity.
-            float fogEps = 0.01;
+            // Widened (0.01 -> 0.02) for the same reason as blurEps above —
+            // sampling the derivative across a slightly larger step dilutes
+            // any single-cell noise artifact rather than isolating it.
+            float fogEps = 0.02;
             float h = fogHeight(vUv, pt);
             float hX = fogHeight(vUv + vec2(fogEps, 0.0), pt) - fogHeight(vUv - vec2(fogEps, 0.0), pt);
             float hY = fogHeight(vUv + vec2(0.0, fogEps), pt) - fogHeight(vUv - vec2(0.0, fogEps), pt);
@@ -1594,8 +1792,16 @@ function PainPatchMesh({
             // peaks/valleys cast noticeably more dramatic light/shadow,
             // which is the biggest lever for "real physical bulk" rather
             // than "flat lit pattern".
-            vec3 fogNormal = normalize(vec3(-hX, -hY, 0.15));
-            vec3 fogLightDir = normalize(vec3(0.4, 0.6, 0.7));
+            // z raised (0.13 -> 0.22) — a crisp, high-contrast bump-map
+            // read is exactly what makes this look like a LIT MATERIAL
+            // (a rubber ball, a fabric swatch) rather than atmospheric gas.
+            // Real smoke scatters light diffusely and unevenly; it doesn't
+            // have one coherent "lit surface". Raising z softens the
+            // apparent relief so the normal responds less sharply to the
+            // height field, trading some of that "physical bulk" read for
+            // a hazier, less material-like one.
+            vec3 fogNormal = normalize(vec3(-hX, -hY, 0.22));
+            vec3 fogLightDir = normalize(vec3(0.55, 0.5, 0.45));
             float fogLit = clamp(dot(fogNormal, fogLightDir), 0.0, 1.0);
             // Range eased back slightly (0.05-1.0 -> 0.12-1.0) now that the
             // 4-tap blur above is doing real work softening transitions —
@@ -1603,13 +1809,77 @@ function PainPatchMesh({
             // un-blurred field; with the blur in place that much contrast
             // isn't needed and was pushing it toward "patchy" rather than
             // "billowy".
-            float fogDensity = mix(0.12, 1.0, h);
+            // Floor raised (0.04 -> 0.35) — the density dip in "valleys"
+            // was going so low it read as nearly-empty gaps rather than
+            // thinner smoke, undermining the "region reads as occupied"
+            // goal above. 0.35 keeps real density variation (still visibly
+            // thinner in valleys) without ever nearly vanishing.
+            //
+            // Two more layers of internal structure, both applied ONLY to
+            // density (never to fogNormal/fogLit above, and never changing
+            // basePeak/edgeExp) — the goal is more believable internal
+            // variation, not more overall opacity, brightness, or sharper
+            // edges, so lighting stays exactly as tuned before this pass:
+            //
+            // "anatomy" — a very low-frequency, near-static field (it moves
+            // at 1/500th the speed of the wind noise, so for any normal
+            // viewing session it reads as fixed, not drifting) sampled
+            // independent of the wind-driven noise above. This is what
+            // makes some sub-areas persistently denser and others
+            // persistently thinner, like the fog is embedded in and
+            // conforming to the anatomy underneath rather than one
+            // uniform gas layer sitting on top of it. Range (0.82-1.08) is
+            // centered on 1.0 so it doesn't shift the AVERAGE density —
+            // it redistributes where within the existing range each point
+            // falls, rather than raising or lowering the range itself.
+            //
+            // "pocket" — a separate, coarser, independent noise that
+            // occasionally dips much lower across small areas: rare
+            // translucent pockets where the fog almost disappears, rather
+            // than a uniform cloud with constant density everywhere.
+            // smoothstep's plateau keeps most of the area at/near 1.0
+            // (unaffected) so this only touches isolated pockets, not the
+            // whole region.
+            float anatomyField = valueNoise(vUv * 2.2 + vec2(41.0, 8.0) + mod(pt, 1000.0) * 0.0002);
+            float presence = mix(0.82, 1.08, anatomyField);
+            float pocketField = valueNoise(vUv * 1.4 + vec2(3.0, 27.0) + mod(pt, 1000.0) * 0.00015);
+            float pocket = mix(0.5, 1.0, smoothstep(0.32, 0.7, pocketField));
+            float fogDensity = mix(0.35, 1.0, h) * presence * pocket;
             float currentDensity = mix(1.0, fogDensity, uCurrent);
             shaped *= currentDensity;
-            // Brighten lit "peaks", darken shadowed "valleys" — range eased
-            // slightly (0.55-1.5 -> 0.65-1.35) for the same reason.
-            float fogShade = mix(0.65, 1.35, fogLit);
-            vec3 currentColor = mix(uColor, uColor * fogShade, uCurrent);
+            // Volume now comes from density (alpha, via currentDensity above)
+            // and a hue-preserving highlight mix — NOT a brightness
+            // multiplier. Multiplying uColor by a scalar < 1 (the old
+            // approach) doesn't darken it, it desaturates it toward gray,
+            // since scaling all three channels down uniformly pulls any
+            // color toward black along the way. "Valleys" reading gray
+            // instead of a darker blue was that bug.
+            // Fix: never go darker than uColor itself. Valleys stay at
+            // uColor (and fade via density/alpha instead, which is already
+            // handled above) — only "peaks" shift, and they shift toward a
+            // lighter tint of the SAME blue (mixed toward white, not
+            // brightness-scaled), which stays visibly blue instead of
+            // sliding toward gray at the other end.
+            // Highlight strength eased back (0.55 -> 0.4) and fogLit's
+            // range compressed toward its middle (full 0..1 -> blended 30%
+            // toward a flat 0.5) — both reduce how starkly "lit vs shadowed"
+            // any given point reads, which is what a crisp bump-mapped
+            // material does but diffuse, scattered light (smoke) doesn't.
+            // Base color itself softened toward pale (uColor -> ~12% white)
+            // for Current specifically — a fully saturated blue reads as
+            // paint sitting on the surface; blending it slightly toward
+            // the surface's own pale tone is what lets it feel like it's
+            // glowing through/beneath the surface instead. Only affects
+            // Current's own mix below, not uColor itself (other variants,
+            // and Current's own "valleys" via the outer mix(uColor, ...)
+            // just below, are untouched).
+            vec3 fogBaseColor = mix(uColor, vec3(1.0), 0.12);
+            // Highlight eased back further (0.4 -> 0.28) alongside the
+            // base-color softening above — less saturated overall, for
+            // the same "blends into the surface" reason.
+            vec3 fogHighlight = mix(fogBaseColor, vec3(1.0), 0.28);
+            float fogLitSoft = mix(0.5, fogLit, 0.7);
+            vec3 currentColor = mix(uColor, mix(fogBaseColor, fogHighlight, fogLitSoft), uCurrent);
             // Drift: internal density only — the boundary growth above is
             // a separate, deliberate effect; this stays on the original
             // vUv (not grownUv) so the two read as independent.
@@ -1636,9 +1906,17 @@ function PainPatchMesh({
             // deforms gradually instead of swirling. fbm (with its finer
             // detail) stays in use elsewhere (dirNoise, pigmentNoise) —
             // this is specific to Swell's internal density only.
-            float rateOsc = pow(0.5 + 0.5 * sin(pt * 0.09), 2.2);
-            float warpTime = pt * (0.12 + 0.35 * rateOsc);
-            float driftTime = pt * (0.12 + 0.35 * rateOsc);
+            // Same unbounded-time hash precision issue as fogHeightRaw above
+            // (see its comment) — wrap before driving warpTime/driftTime so
+            // valueNoise's hash input never grows large enough to lose
+            // precision, however long the page has been open.
+            float swellWt = mod(pt, 1000.0);
+            // TEMP FOR DEMO RECORDING — speeds 3x'd (0.09 -> 0.27,
+            // 0.12/0.35 -> 0.36/1.05) so the internal cloud motion reads
+            // clearly on video. REVERT to 0.09 and 0.12/0.35 after recording.
+            float rateOsc = pow(0.5 + 0.5 * sin(swellWt * 0.27), 2.2);
+            float warpTime = swellWt * (0.36 + 1.05 * rateOsc);
+            float driftTime = swellWt * (0.36 + 1.05 * rateOsc);
 
             vec2 warpField = vec2(
               valueNoise(vUv * 0.6 + vec2(warpTime * 0.012, warpTime * -0.009)),
@@ -1937,9 +2215,11 @@ function HeadMesh({ selected, onToggle, mode, painVariant }: HeadContentProps) {
       </mesh>
       {/* Anatomical contour lines. Hierarchy now comes from color (desaturated
           gray vs. blue), not opacity alone, so this can stay legible at 0.58
-          instead of being dimmed into illegibility. Hidden only in "empty"
-          — the bare-porcelain, no-overlays state. */}
-      {mode !== "empty" && edges && (
+          instead of being dimmed into illegibility. Now shown in every
+          mode, including "empty" — the line drawing itself is wanted even
+          on the bare-porcelain state, not just as a backdrop for the
+          selection/pain overlays. */}
+      {edges && (
         <lineSegments geometry={edges} renderOrder={2} raycast={() => null}>
           <lineBasicMaterial color={tokens.lineStrong} transparent opacity={0.58} toneMapped={false} />
         </lineSegments>
