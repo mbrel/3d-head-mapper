@@ -1,10 +1,15 @@
-// Region IDs match the existing 2D headache map exactly.
+// Region IDs match the existing 2D headache map, with three exceptions:
+// nose, left_ear, right_ear are 3D-only exploratory additions and have no
+// counterpart in the 2D map.
 export const HEAD_REGION_IDS = [
   "forehead",
   "left_temple",
   "right_temple",
   "left_eye",
   "right_eye",
+  "nose",
+  "left_ear",
+  "right_ear",
   "left_jaw",
   "right_jaw",
   "left_neck",
@@ -24,6 +29,9 @@ export const HEAD_REGION_LABELS: Record<HeadRegionId, string> = {
   right_temple: "Right temple",
   left_eye: "Left eye / orbital",
   right_eye: "Right eye / orbital",
+  nose: "Nose",
+  left_ear: "Left ear",
+  right_ear: "Right ear",
   left_jaw: "Left jaw",
   right_jaw: "Right jaw",
   left_neck: "Left neck",

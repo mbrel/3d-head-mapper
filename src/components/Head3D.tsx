@@ -41,6 +41,7 @@ function useTokens() {
       // to land exactly as designed.)
       base: toThreeColor(cssVar("--surface", "oklch(0.94 0.015 255)")).convertSRGBToLinear(),
       selected: toThreeColor(cssVar("--head-selected", "oklch(0.66 0.19 258)")),
+      pain: toThreeColor(cssVar("--pain-color", "oklch(0.62 0.07 25)")),
     }),
     [],
   );
@@ -119,6 +120,151 @@ function pointInPolygon(x: number, y: number, poly: THREE.Vector2[]): boolean {
  * Normalize a loaded face mesh into head-local space (+Y up, +Z forward,
  * centred at origin, height ≈ 1.6) and return it plus the anatomical bounds.
  */
+/**
+ * Find the boundary loop of an open mesh — the ring of vertices along its
+ * one unclosed edge. A boundary edge is one used by exactly one triangle
+ * (every interior edge is shared by two). Returns the loop with the lowest
+ * average Y, which for this scan is the raw, flat torso opening at the
+ * bottom — the "abrupt shoulder cutoff" referenced throughout this file.
+ * Returns null if the mesh has no open boundary (already closed) or the
+ * topology doesn't resolve into a clean loop.
+ */
+function findBoundaryLoop(geom: THREE.BufferGeometry): number[] | null {
+  const index = geom.index;
+  const pos = geom.getAttribute("position");
+  if (!index) return null;
+  const arr = index.array;
+
+  const edgeCount = new Map<string, number>();
+  const edgeVerts = new Map<string, [number, number]>();
+  const key = (a: number, b: number) => (a < b ? `${a}_${b}` : `${b}_${a}`);
+  for (let t = 0; t < arr.length; t += 3) {
+    const tri: [number, number, number] = [arr[t], arr[t + 1], arr[t + 2]];
+    for (let k = 0; k < 3; k++) {
+      const a = tri[k], b = tri[(k + 1) % 3];
+      const kk = key(a, b);
+      edgeCount.set(kk, (edgeCount.get(kk) ?? 0) + 1);
+      edgeVerts.set(kk, [a, b]);
+    }
+  }
+
+  const adjacency = new Map<number, number[]>();
+  for (const [k, count] of edgeCount) {
+    if (count !== 1) continue;
+    const [a, b] = edgeVerts.get(k)!;
+    if (!adjacency.has(a)) adjacency.set(a, []);
+    if (!adjacency.has(b)) adjacency.set(b, []);
+    adjacency.get(a)!.push(b);
+    adjacency.get(b)!.push(a);
+  }
+  if (adjacency.size === 0) return null;
+
+  const visited = new Set<number>();
+  let bestLoop: number[] | null = null;
+  let bestY = Infinity;
+  for (const start of adjacency.keys()) {
+    if (visited.has(start)) continue;
+    const loop: number[] = [start];
+    visited.add(start);
+    let prev = -1;
+    let curr = start;
+    for (let guard = 0; guard < 100000; guard++) {
+      const neighbors = adjacency.get(curr) ?? [];
+      const next = neighbors.find((n) => n !== prev);
+      if (next === undefined || next === start) break;
+      loop.push(next);
+      visited.add(next);
+      prev = curr;
+      curr = next;
+    }
+    if (loop.length < 3) continue;
+    let avgY = 0;
+    for (const idx of loop) avgY += pos.getY(idx);
+    avgY /= loop.length;
+    if (avgY < bestY) {
+      bestY = avgY;
+      bestLoop = loop;
+    }
+  }
+  return bestLoop;
+}
+
+/**
+ * Extrude the mesh's bottom boundary loop straight down (with a slight
+ * inward taper) to fabricate a plausible "continues below frame" surface.
+ * This exists so the bust can be cropped as tightly as the composition
+ * wants without ever exposing the raw scan's flat torso cutoff — no camera
+ * framing alone can fix that, since it's a real edge in the source asset,
+ * not a rendering artifact. Falls back to the untouched geometry if no
+ * boundary loop is found (nothing to extend).
+ */
+function extendMeshDownward(
+  geom: THREE.BufferGeometry,
+  extendBy: number,
+  taper = 0.88,
+): THREE.BufferGeometry {
+  const loop = findBoundaryLoop(geom);
+  if (!loop || loop.length < 3) return geom;
+
+  const pos = geom.getAttribute("position");
+  const oldCount = pos.count;
+
+  let cx = 0, cz = 0;
+  for (const i of loop) {
+    cx += pos.getX(i);
+    cz += pos.getZ(i);
+  }
+  cx /= loop.length;
+  cz /= loop.length;
+
+  const newPositions = Array.from(pos.array);
+  const newIndices = Array.from(geom.index!.array as ArrayLike<number>);
+
+  const n = loop.length;
+  const newLoopIndices: number[] = [];
+  for (let k = 0; k < n; k++) {
+    const i = loop[k];
+    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+    newLoopIndices.push(oldCount + k);
+    newPositions.push(cx + (x - cx) * taper, y - extendBy, cz + (z - cz) * taper);
+  }
+
+  // Determine winding once, from the first skirt quad: its face normal
+  // should point away from the loop's own centroid (outward), matching how
+  // an outward-facing surface should read from outside the bust. If it
+  // doesn't, every skirt triangle gets its winding flipped — the material
+  // is also set to DoubleSide as a safety net regardless (see HeadMesh).
+  const a0 = loop[0], b0 = loop[1 % n];
+  const a2x = newPositions[a0 * 3], a2y = newPositions[a0 * 3 + 1], a2z = newPositions[a0 * 3 + 2];
+  const bx = pos.getX(b0), by = pos.getY(b0), bz = pos.getZ(b0);
+  const b2 = newLoopIndices[1 % n];
+  const b2x = newPositions[b2 * 3], b2y = newPositions[b2 * 3 + 1], b2z = newPositions[b2 * 3 + 2];
+  const e1 = new THREE.Vector3(bx - a2x, by - a2y, bz - a2z);
+  const e2 = new THREE.Vector3(b2x - a2x, b2y - a2y, b2z - a2z);
+  const faceNormal = new THREE.Vector3().crossVectors(e1, e2);
+  const outward = new THREE.Vector3(pos.getX(a0) - cx, 0, pos.getZ(a0) - cz);
+  const flip = faceNormal.dot(outward) < 0;
+
+  for (let k = 0; k < n; k++) {
+    const a = loop[k];
+    const b = loop[(k + 1) % n];
+    const a2 = newLoopIndices[k];
+    const b2 = newLoopIndices[(k + 1) % n];
+    if (flip) {
+      newIndices.push(a, b2, b, a, a2, b2);
+    } else {
+      newIndices.push(a, b, b2, a, b2, a2);
+    }
+  }
+
+  const out = new THREE.BufferGeometry();
+  out.setAttribute("position", new THREE.Float32BufferAttribute(newPositions, 3));
+  out.setIndex(newIndices);
+  out.computeVertexNormals();
+  geom.dispose();
+  return out;
+}
+
 function buildHead(faceRaw: THREE.BufferGeometry): BuiltHead {
   const face = faceRaw.clone();
   face.computeBoundingBox();
@@ -127,7 +273,12 @@ function buildHead(faceRaw: THREE.BufferGeometry): BuiltHead {
   const cy = (bb.min.y + bb.max.y) / 2;
   const cz = (bb.min.z + bb.max.z) / 2;
   const height = bb.max.y - bb.min.y;
-  const scale = 1.6 / height;
+  // Target height raised (1.6 -> 2.05) so the bust reads larger in the
+  // frame at a normal (farther-back) camera distance — see the Canvas
+  // camera comment. Every region below is placed as a fraction of the
+  // head's own bounding box (Y(t), W), so this scale change moves nothing
+  // relative to the head; it only changes the head's absolute world size.
+  const scale = 2.05 / height;
   face.translate(-cx, -cy, -cz);
   face.scale(scale, scale, scale);
   face.computeBoundingBox();
@@ -140,11 +291,17 @@ function buildHead(faceRaw: THREE.BufferGeometry): BuiltHead {
   // `face` arrives already indexed with smooth per-vertex normals computed
   // (see useHeadGeometry) — the translate/scale above is uniform, so it
   // doesn't invalidate normal directions and there's no need to recompute
-  // them here. Deliberately NOT calling toNonIndexed()/computeVertexNormals()
-  // again: that would flatten the smooth shading back into per-face facets,
-  // which is exactly the "faceted, not sculptural" look we're trying to move
-  // away from now that the head uses a real lit material.
-  const full = face;
+  // them here.
+  // Extend the raw scan's flat torso cutoff downward (see extendMeshDownward's
+  // docblock) so tight framing never exposes it. This DOES need a fresh
+  // computeVertexNormals() pass — the new skirt vertices have no normals of
+  // their own yet — but that's safe here (unlike the toNonIndexed() case the
+  // old version of this comment warned about): the geometry stays indexed,
+  // so recomputing reproduces the same smooth per-vertex normals for every
+  // pre-existing vertex and only adds correct ones for the new skirt.
+  // 1.6 world units is generous relative to the head's own 2.05-unit height —
+  // comfortably below any crop this composition would plausibly use.
+  const full = extendMeshDownward(face, 1.6);
 
   // The Mesh wrapper is only used as a raycast target (for both anchor
   // discovery and DecalGeometry). It never gets added to the scene here.
@@ -323,6 +480,10 @@ function buildRegionDecals(
     });
   }
 
+  // Left jaw nudged toward the front (toward.z 0.36 -> 0.48, left only) —
+  // right stays at its original position.
+  const JAW_TOWARD_Z_LEFT = 0.48;
+  const JAW_TOWARD_Z_RIGHT = 0.36;
   for (const side of [1, -1] as const) {
     // Jaw — asymmetric taper preserves the mandible feel: narrow at the
     // joint (top), wider at the chin (bottom). Tilt 0.18 -> 0.7: with a
@@ -331,10 +492,11 @@ function buildRegionDecals(
     // rendered as an open outline — audited via scripts, 34% of the stroke
     // had no geometry under it; depth increases made it worse (far-side
     // capture), more tilt closes it fully at depth 1.0.
+    const jawTowardZ = side === 1 ? JAW_TOWARD_Z_LEFT : JAW_TOWARD_Z_RIGHT;
     defs.push({
       id: side === 1 ? "left_jaw" : "right_jaw",
       from:    V(side * W * 2.2, Y(0.50), W * 2.5),
-      toward:  V(side * W * 0.38, Y(0.50), W * 0.36),
+      toward:  V(side * W * 0.38, Y(0.50), W * jawTowardZ),
       direction: new THREE.Vector3(-side * 0.7, 0, -1).normalize(),
       up:        V(0, 1, 0),
       size:      V(W * 0.6, H * 0.26, W * 1.0),
@@ -380,35 +542,129 @@ function buildRegionDecals(
     });
   }
 
-  // Left/right eye x-offsets are independently tuned, NOT mirrored — this
-  // mesh is an asymmetric real scan, and the left orbital-temple edge
-  // curves more steeply than the right, so the same offset drapes
-  // differently on each side. 0.19/0.19 (perfectly symmetric) sat the left
-  // eye too far medial (not actually over the eye); 0.22 (the original,
-  // pre-audit value) was too far lateral and draped over the curving edge,
-  // reading as oversized. 0.205 is the middle ground, verified visually.
-  // Left eye nudged outward (0.205 -> 0.218) so it centers on the orbital
-  // rim instead of drifting medially onto the nose bridge. Right stays at
-  // 0.19 — this is an asymmetric scan and the right orbital sits closer to
-  // the mid-line than the left.
-  const EYE_X_LEFT = 0.218;
+  // Left/right eye offsets are independently tuned, NOT mirrored — this
+  // mesh is an asymmetric real scan. Left eye pulled back in (0.218 -> 0.19)
+  // and down (Y 0.28 -> 0.30) —
+  // visually verified against a live render: at 0.218/0.28 the anchor ray
+  // landed on the brow/temple, not the orbital hollow (this scan's left
+  // brow ridge projects further forward than the right at that height, so
+  // the same frontal ray that lands cleanly on the right socket overshoots
+  // onto the left brow instead). Right stays at 0.19/0.28 — matches its
+  // socket already.
+  // Left eye's anchor position stays independently tuned (0.19/0.28 — this
+  // is a real asymmetric scan, left/right sockets genuinely sit at slightly
+  // different coordinates). SIZE was wrongly let drift between the two
+  // sides across a couple of rounds of "this eye alone looks too
+  // small/big" fixes, each only ever compared against that eye's own past
+  // size, not against a reference — ending up with two visibly
+  // different-sized eyes. First attempt at fixing that unified both to the
+  // SMALLER (original right-eye) size, which fixed the mismatch but lost
+  // the intentionally larger size a hand-drawn reference had called for.
+  // Corrected: unify both to that LARGER size instead (the reference is the
+  // source of truth for scale; position is the only thing this scan
+  // legitimately varies per side).
+  // Left nudged further out (0.19 -> 0.15) per request to move it further
+  // left (toward center/screen-left, away from its prior position).
+  const EYE_X_LEFT = 0.15;
   const EYE_X_RIGHT = 0.19;
+  const EYE_Y_LEFT = 0.28;
+  const EYE_Y_RIGHT = 0.28;
+  const EYE_SIZE = V(W * 0.3, H * 0.19, W * 0.9);
   for (const side of [1, -1] as const) {
     const eyeX = side === 1 ? EYE_X_LEFT : EYE_X_RIGHT;
+    const eyeY = side === 1 ? EYE_Y_LEFT : EYE_Y_RIGHT;
     defs.push({
       id: side === 1 ? "left_eye" : "right_eye",
-      from:    V(side * W * eyeX, Y(0.28), W * 4),
-      toward:  V(side * W * eyeX, Y(0.28), 0),
+      from:    V(side * W * eyeX, Y(eyeY), W * 4),
+      toward:  V(side * W * eyeX, Y(eyeY), 0),
       direction: V(0, 0, -1),
       up:        V(0, 1, 0),
-      size:      V(W * 0.26, H * 0.16, W * 0.9),
-      contour:   organicBlob(0.70, 0.66, 13, { mirror: side === -1 }),
+      size:      EYE_SIZE,
+      contour:   organicBlob(0.78, 0.72, 13, { mirror: side === -1 }),
+    });
+  }
+
+  // Nose: single frontal projector like the eyes, centered on the midline.
+  // Deep box (0.95W) for the same reason as the eyes — the tip projects
+  // forward past the face plane, so a shallow box would clip the contour.
+  // Y raised (0.40 -> 0.37) and halfH shortened (0.55 -> 0.48) to recenter
+  // on the bridge/tip instead of drooping toward the philtrum/lip. Negative
+  // taper narrows the BOTTOM instead of the top (opposite of jaw's use of
+  // the same param) — organicBlob's xScale = 1 - taper*sin(a) widens the
+  // bottom for positive taper (jaw's chin), so a negative value narrows it
+  // instead, tapering the nose down toward the tip.
+  // Width widened (0.16W -> 0.26W) — at 0.16W the box's side-clipping
+  // planes cut close enough to the nose ridge apex that the retained,
+  // box-clipped surface broke into two pieces either side of the ridge;
+  // keepAnchorComponent (which keeps only the component touching the
+  // anchor) then discarded whichever slope wasn't connected to it, so only
+  // one side of the nose ever rendered. The underlying surface IS
+  // continuous across the ridge — this was purely an artifact of the box
+  // clipping too close to it, not a real disconnection.
+  // Enlarged and lowered (Y 0.37 -> 0.39, contour/box grown, taper eased)
+  // per the same hand-drawn reference overlay as the left eye above — the
+  // region read as noticeably smaller/higher than the actual nose, and
+  // narrower at the base than intended.
+  // Eased back (Y 0.39 -> 0.37, box 0.34/0.22 -> 0.28/0.18, contour 0.55/0.62
+  // -> 0.45/0.5, taper -0.15 -> -0.22) — the previous enlargement overshot,
+  // reaching down to the lip.
+  // Nudged back right a bit (-0.06W -> -0.03W) — the full reversal
+  // overshot slightly left.
+  defs.push({
+    id: "nose",
+    from:    V(W * -0.03, Y(0.37), W * 4),
+    toward:  V(W * -0.03, Y(0.37), 0),
+    direction: V(0, 0, -1),
+    up:        V(0, 1, 0),
+    size:      V(W * 0.32, H * 0.18, W * 0.95),
+    contour:   organicBlob(0.45, 0.5, 17, { taper: -0.22 }),
+  });
+
+  // Ears: lateral projector like temple/jaw, aimed from far outside so the
+  // pinna (the widest point in X at this height) is the first surface hit.
+  // Exploratory addition — no counterpart in the existing 2D map (see
+  // headRegions.ts).
+  // Depth (the third size component — the box's projection depth along
+  // this lateral raycast, see makeDecal) cut way down (0.35W -> 0.12W). The
+  // pinna is a small, deeply-folded, concave surface — helix rim, concha
+  // bowl, tragus all sit at genuinely different depths within a tiny area.
+  // At 0.35W the box reached deep enough into those folds that DecalGeometry
+  // flattened several of them into the same projected UV, which rendered as
+  // a smooth bulging "ball" rather than following the ear's actual contour
+  // — not a misalignment, a decal-projection breakdown on geometry this
+  // convoluted relative to the box. Also exempted from
+  // keepNearestSurfaceAtUV in makeDecal for the same reason: that filter
+  // assumes "real surface is shallow, stray fragment is deep", which isn't
+  // true here — the ear's OWN intended shape spans real depth variation.
+  // Right ear specifically still showed a small open gap at the top (the
+  // helix rim curling backward, same mechanism as before) even at 0.3W —
+  // this scan isn't perfectly symmetric, so the same depth that closes the
+  // left ear cleanly isn't quite enough on the right. Right nudged deeper
+  // (0.3W -> 0.38W); left stays as-is since it wasn't reported broken.
+  const EAR_DEPTH_LEFT = 0.3;
+  const EAR_DEPTH_RIGHT = 0.38;
+  for (const side of [1, -1] as const) {
+    const earDepth = side === 1 ? EAR_DEPTH_LEFT : EAR_DEPTH_RIGHT;
+    defs.push({
+      id: side === 1 ? "left_ear" : "right_ear",
+      from:    V(side * W * 3, Y(0.36), W * 0.05),
+      toward:  V(side * W * 0.85, Y(0.36), W * 0.02),
+      direction: V(-side, 0, 0),
+      up:        V(0, 1, 0),
+      // Height raised (H*0.14 -> H*0.22) — 0.14 was a hard geometric limit,
+      // not a filter/connectivity issue: DecalGeometry can't include
+      // triangles outside the box at all, and the ear's actual vertical
+      // span (helix rim to lobe) exceeded it, clipping the top regardless
+      // of any depth or filter tuning.
+      size:      V(W * 0.35, H * 0.22, W * earDepth),
+      contour:   organicBlob(0.55, 0.8, 15, { mirror: side === -1 }),
     });
   }
 
   const out: Record<HeadRegionId, RegionDecal | null> = {
     forehead: null, left_temple: null, right_temple: null,
-    left_eye: null, right_eye: null,
+    left_eye: null, right_eye: null, nose: null,
+    left_ear: null, right_ear: null,
     left_jaw: null, right_jaw: null, left_neck: null, right_neck: null,
     left_cervical: null, right_cervical: null,
     crown: null, back_head_upper: null, back_head_lower: null,
@@ -437,13 +693,22 @@ function buildRegionDecals(
   return out;
 }
 
-function orientationEuler(direction: THREE.Vector3, up: THREE.Vector3): THREE.Euler {
-  // Build a basis where local -Z looks along `direction` (i.e. local +Z is
-  // -direction, matching Three's camera-style lookAt convention that
-  // DecalGeometry expects).
+/**
+ * The projector's own basis: local -Z looks along `direction` (i.e. local +Z
+ * is -direction, matching Three's camera-style lookAt convention), xAxis/
+ * yAxis span the decal's projected plane. Shared by orientationEuler (for
+ * DecalGeometry itself) and keepWithinContourBounds (for trimming stray
+ * fragments in the same local space the contour is authored in).
+ */
+function computeBasis(direction: THREE.Vector3, up: THREE.Vector3) {
   const zAxis = direction.clone().negate().normalize();
   const xAxis = new THREE.Vector3().crossVectors(up, zAxis).normalize();
   const yAxis = new THREE.Vector3().crossVectors(zAxis, xAxis).normalize();
+  return { xAxis, yAxis, zAxis };
+}
+
+function orientationEuler(direction: THREE.Vector3, up: THREE.Vector3): THREE.Euler {
+  const { xAxis, yAxis, zAxis } = computeBasis(direction, up);
   const m = new THREE.Matrix4().makeBasis(xAxis, yAxis, zAxis);
   return new THREE.Euler().setFromRotationMatrix(m);
 }
@@ -520,6 +785,194 @@ function keepAnchorComponent(
   return out;
 }
 
+/**
+ * Drop triangles that fall on the wrong side of the sagittal midline (x=0).
+ * The neck is a single connected cylinder, so a decal box that reaches even
+ * slightly past center stays part of the SAME connected component as the
+ * intended patch — keepAnchorComponent can't separate it, because it isn't a
+ * separate component. That's the mirrored-wedge artifact: a small fragment
+ * of the decal's own geometry wrapped onto the opposite side of the neck.
+ * Trimming by the region's known side is safe here because a left/right neck
+ * region has no legitimate reason to cross the midline.
+ */
+function keepSameSide(geom: THREE.BufferGeometry, expectedSign: number): THREE.BufferGeometry {
+  const pos = geom.getAttribute("position");
+  const uv = geom.getAttribute("uv");
+  const nrm = geom.getAttribute("normal");
+  const triCount = pos.count / 3;
+
+  const keptPos: number[] = [], keptUv: number[] = [], keptNrm: number[] = [];
+  for (let t = 0; t < triCount; t++) {
+    let cx = 0;
+    for (let k = 0; k < 3; k++) cx += pos.getX(t * 3 + k);
+    cx /= 3;
+    if (Math.sign(cx || expectedSign) !== expectedSign) continue;
+    for (let k = 0; k < 3; k++) {
+      const i = t * 3 + k;
+      keptPos.push(pos.getX(i), pos.getY(i), pos.getZ(i));
+      keptUv.push(uv.getX(i), uv.getY(i));
+      if (nrm) keptNrm.push(nrm.getX(i), nrm.getY(i), nrm.getZ(i));
+    }
+  }
+  if (keptPos.length === pos.count * 3) return geom; // nothing to trim
+  const out = new THREE.BufferGeometry();
+  out.setAttribute("position", new THREE.Float32BufferAttribute(keptPos, 3));
+  out.setAttribute("uv", new THREE.Float32BufferAttribute(keptUv, 2));
+  if (nrm) out.setAttribute("normal", new THREE.Float32BufferAttribute(keptNrm, 3));
+  geom.dispose();
+  return out;
+}
+
+/**
+ * Drop triangles that fall outside the contour's own footprint in the
+ * projector's local X/Y plane, OR that sit too far along its Z (depth) axis
+ * from the anchor. keepAnchorComponent only removes triangles that are a
+ * SEPARATE connected component from the anchor — it can't help when a stray
+ * fragment is still topologically connected to the real patch (e.g. through
+ * a thin bridge over the ear, or wrapped around the neck cylinder).
+ *
+ * Two things had to be true before this actually worked:
+ *
+ * 1. X/Y bounds must come from the contour's own per-axis extents, not a
+ *    single Euclidean radius from the anchor (an earlier version of this
+ *    fix) — organicBlob's shapes are wobbly and (for jaw) tapered, so their
+ *    single farthest point is a local spike, not a true radius; a radius
+ *    generous enough to cover that spike clipped real geometry everywhere
+ *    else (visible on eye/jaw/cervical).
+ *
+ * 2. X/Y bounds ALONE are not enough, which is why the wedge came back even
+ *    after fix #1: DecalGeometry computes UV purely from local X/Y position,
+ *    ignoring depth. A stray triangle on a completely different surface (a
+ *    fold on the far side of the neck) that happens to land at a similar
+ *    local X/Y as the real jaw surface gets the SAME uv, and therefore reads
+ *    as "inside the visible shape" even though it's a different surface
+ *    entirely, much farther along Z. Bounding Z too (halfW, a fraction of
+ *    the box's own depth — generous enough for the real surface's actual
+ *    curvature, tight enough to exclude a fragment that wrapped around the
+ *    neck) is what actually distinguishes "real nearby surface" from
+ *    "coincidentally-aligned distant fragment".
+ */
+function keepWithinContourBounds(
+  geom: THREE.BufferGeometry,
+  anchor: THREE.Vector3,
+  xAxis: THREE.Vector3,
+  yAxis: THREE.Vector3,
+  halfU: number,
+  halfV: number,
+): THREE.BufferGeometry {
+  const pos = geom.getAttribute("position");
+  const uv = geom.getAttribute("uv");
+  const nrm = geom.getAttribute("normal");
+  const triCount = pos.count / 3;
+  const v = new THREE.Vector3();
+  const rel = new THREE.Vector3();
+
+  const keptPos: number[] = [], keptUv: number[] = [], keptNrm: number[] = [];
+  for (let t = 0; t < triCount; t++) {
+    let keep = false;
+    for (let k = 0; k < 3 && !keep; k++) {
+      v.fromBufferAttribute(pos, t * 3 + k);
+      rel.subVectors(v, anchor);
+      const u = rel.dot(xAxis);
+      const w = rel.dot(yAxis);
+      if (Math.abs(u) <= halfU && Math.abs(w) <= halfV) keep = true;
+    }
+    if (!keep) continue;
+    for (let k = 0; k < 3; k++) {
+      const i = t * 3 + k;
+      keptPos.push(pos.getX(i), pos.getY(i), pos.getZ(i));
+      keptUv.push(uv.getX(i), uv.getY(i));
+      if (nrm) keptNrm.push(nrm.getX(i), nrm.getY(i), nrm.getZ(i));
+    }
+  }
+  if (keptPos.length === pos.count * 3) return geom; // nothing to trim
+  const out = new THREE.BufferGeometry();
+  out.setAttribute("position", new THREE.Float32BufferAttribute(keptPos, 3));
+  out.setAttribute("uv", new THREE.Float32BufferAttribute(keptUv, 2));
+  if (nrm) out.setAttribute("normal", new THREE.Float32BufferAttribute(keptNrm, 3));
+  geom.dispose();
+  return out;
+}
+
+/**
+ * Reject triangles that are a second, more-distant surface hit at roughly
+ * the same projected (u, v) location as a shallower one — a fixed absolute
+ * depth window (tried before this) doesn't work here: the jaw's box is
+ * deliberately deep because of its steep tilt (see its own def above, "more
+ * tilt closes it fully at depth 1.0"), so any window loose enough to keep
+ * that real tilted surface is also loose enough to admit the wraparound
+ * fragment sitting at a similar (u, v) but much further along Z. What
+ * actually distinguishes them is RELATIVE, not absolute: at a given (u, v),
+ * the real surface is whichever hit is closest to the projector's origin —
+ * the wraparound is always a second, more-distant hit at a similar
+ * projected position. This buckets triangles by (u, v) and keeps only
+ * those within `tolerance` of the shallowest (closest-to-origin) triangle
+ * found in their own bucket.
+ */
+function keepNearestSurfaceAtUV(
+  geom: THREE.BufferGeometry,
+  anchor: THREE.Vector3,
+  xAxis: THREE.Vector3,
+  yAxis: THREE.Vector3,
+  zAxis: THREE.Vector3,
+  cellSizeU: number,
+  cellSizeV: number,
+  tolerance: number,
+): THREE.BufferGeometry {
+  const pos = geom.getAttribute("position");
+  const uv = geom.getAttribute("uv");
+  const nrm = geom.getAttribute("normal");
+  const triCount = pos.count / 3;
+  const rel = new THREE.Vector3();
+  const v = new THREE.Vector3();
+
+  const triU: number[] = [], triW: number[] = [], triDepth: number[] = [];
+  for (let t = 0; t < triCount; t++) {
+    let su = 0, sw = 0, sd = 0;
+    for (let k = 0; k < 3; k++) {
+      v.fromBufferAttribute(pos, t * 3 + k);
+      rel.subVectors(v, anchor);
+      su += rel.dot(xAxis);
+      sw += rel.dot(yAxis);
+      // zAxis points back toward the projector's origin (see computeBasis),
+      // so a LARGER value here means closer to the origin — the shallower,
+      // more likely real surface.
+      sd += rel.dot(zAxis);
+    }
+    triU.push(su / 3);
+    triW.push(sw / 3);
+    triDepth.push(sd / 3);
+  }
+
+  const bucketKey = (u: number, w: number) =>
+    `${Math.round(u / cellSizeU)}_${Math.round(w / cellSizeV)}`;
+  const bucketShallowest = new Map<string, number>();
+  for (let t = 0; t < triCount; t++) {
+    const k = bucketKey(triU[t], triW[t]);
+    const cur = bucketShallowest.get(k);
+    if (cur === undefined || triDepth[t] > cur) bucketShallowest.set(k, triDepth[t]);
+  }
+
+  const keptPos: number[] = [], keptUv: number[] = [], keptNrm: number[] = [];
+  for (let t = 0; t < triCount; t++) {
+    const shallowest = bucketShallowest.get(bucketKey(triU[t], triW[t]))!;
+    if (triDepth[t] < shallowest - tolerance) continue; // a hidden, more-distant surface
+    for (let k = 0; k < 3; k++) {
+      const i = t * 3 + k;
+      keptPos.push(pos.getX(i), pos.getY(i), pos.getZ(i));
+      keptUv.push(uv.getX(i), uv.getY(i));
+      if (nrm) keptNrm.push(nrm.getX(i), nrm.getY(i), nrm.getZ(i));
+    }
+  }
+  if (keptPos.length === pos.count * 3) return geom; // nothing to trim
+  const out = new THREE.BufferGeometry();
+  out.setAttribute("position", new THREE.Float32BufferAttribute(keptPos, 3));
+  out.setAttribute("uv", new THREE.Float32BufferAttribute(keptUv, 2));
+  if (nrm) out.setAttribute("normal", new THREE.Float32BufferAttribute(keptNrm, 3));
+  geom.dispose();
+  return out;
+}
+
 function makeDecal(
   surface: THREE.Mesh,
   def: RegionDef,
@@ -527,10 +980,60 @@ function makeDecal(
   const euler = orientationEuler(def.direction, def.up);
   // Small surface offset via polygonOffset on the material; do NOT nudge
   // the projector origin, since that would shrink the projected footprint.
-  const geom = keepAnchorComponent(
-    new DecalGeometry(surface, def.anchor, euler, def.size),
-    def.anchor,
-  );
+  let geom = new DecalGeometry(surface, def.anchor, euler, def.size);
+  // Skipped for nose: widening its box didn't fix the one-sided rendering,
+  // which means it was never a box-clipping artifact — keepAnchorComponent
+  // keeps only the mesh component topologically connected to the anchor,
+  // and if the source scan has a genuine seam along the nose ridge
+  // (duplicate/near-coincident vertices mergeVertices' default tolerance
+  // didn't weld), the two slopes are separate components in the mesh
+  // itself, before any box even gets involved — no box size fixes that.
+  // keepWithinContourBounds below already constrains the kept geometry
+  // geometrically, making this connectivity check redundant (and harmful)
+  // for nose specifically.
+  if (def.id !== "nose") {
+    geom = keepAnchorComponent(geom, def.anchor);
+  }
+  // Applies to every left_*/right_* region, not just neck — the jaw's
+  // projector box reaches toward the neck the same way (see its own def
+  // above), and is susceptible to the identical wraparound: a fragment of
+  // the SAME connected mesh piece landing on the wrong side, which
+  // keepAnchorComponent's connectivity check cannot separate out. No
+  // bilateral region has a legitimate reason to cross the midline.
+  if (def.id.startsWith("left_")) {
+    geom = keepSameSide(geom, 1);
+  } else if (def.id.startsWith("right_")) {
+    geom = keepSameSide(geom, -1);
+  }
+  // General case: reject any fragment outside the contour's own footprint,
+  // regardless of which direction it wrapped (front/back, not just
+  // left/right). Two passes: keepWithinContourBounds trims to the contour's
+  // own X/Y footprint (fixes real shape being clipped by an isotropic
+  // radius — see its docblock); keepNearestSurfaceAtUV then removes any
+  // remaining fragment that's a second, hidden-behind surface at a similar
+  // (u, v) — an absolute Z window doesn't work for a deep, steeply-tilted
+  // box like jaw's (see that function's docblock for why).
+  const { xAxis, yAxis, zAxis } = computeBasis(def.direction, def.up);
+  const contourMaxX = Math.max(...def.contour.map((p) => Math.abs(p.x)));
+  const contourMaxY = Math.max(...def.contour.map((p) => Math.abs(p.y)));
+  const halfU = 1.3 * contourMaxX * 0.5 * def.size.x;
+  const halfV = 1.3 * contourMaxY * 0.5 * def.size.y;
+  geom = keepWithinContourBounds(geom, def.anchor, xAxis, yAxis, halfU, halfV);
+  // Exempt nose and ears: keepNearestSurfaceAtUV assumes "the real surface
+  // is shallow, a stray wraparound fragment is deep" — true for jaw/temple/
+  // neck/cervical (whose boxes reach toward the neck or around the ear),
+  // false for these two. The nose's ridge has two slopes at genuinely
+  // different depths from a single anchor (this filter discarding the
+  // farther slope as "hidden" is exactly what broke its right side after
+  // this filter was added), and the ear's folds span real depth variation
+  // by design (see its own def above) — for both, "deep" is the intended
+  // shape, not an artifact.
+  if (def.id !== "nose" && !def.id.endsWith("_ear")) {
+    geom = keepNearestSurfaceAtUV(
+      geom, def.anchor, xAxis, yAxis, zAxis,
+      def.size.x / 16, def.size.y / 16, 0.1 * def.size.z,
+    );
+  }
   if (!geom.attributes.position || geom.attributes.position.count === 0) return null;
 
   const fillTex = drawContourTexture(def.contour, { fill: true, stroke: false });
@@ -602,6 +1105,77 @@ function drawContourTexture(
   return tex;
 }
 
+/**
+ * Alpha mask for the Active tab's "pain beneath porcelain" treatment —
+ * deliberately NOT a Gaussian blur. A uniform blur radius reads as "soft
+ * edges on a flat sticker"; this instead clips to the actual organic
+ * contour shape and fills it with a multi-stop RADIAL gradient centered on
+ * the shape's own centroid — denser at the core, gently and unevenly
+ * attenuating outward, which reads as a volume with depth rather than a
+ * blurred cutout. The alpha stops are Vagalume's own real intensity-3/2/1
+ * opacities (0.30/0.20/0.10 — see headache-tracker/src/index.css) rather
+ * than arbitrary values, so the falloff itself is on-brand, not invented.
+ * All four PainVariant options share this exact same shape/mask — an
+ * earlier version (the now-removed "pigment-motion") layered an extra
+ * off-center "dense core" blob on top to fake uneven pigment concentration,
+ * but that distorted the region's actual outline into something that
+ * didn't match its real shape, so it was dropped. No current variant
+ * touches this mask's shape at all — Swell zooms the SAMPLING of it
+ * (grownUv in PainPatchMesh), it never redraws the mask itself.
+ */
+function drawPainVolumeMask(contour: THREE.Vector2[]): { tex: THREE.CanvasTexture; centerUV: [number, number] } {
+  const S = 512;
+  const canvas = document.createElement("canvas");
+  canvas.width = S;
+  canvas.height = S;
+  const ctx = canvas.getContext("2d")!;
+  ctx.clearRect(0, 0, S, S);
+
+  const pad = 40;
+  const toX = (u: number) => pad + ((u + 1) / 2) * (S - 2 * pad);
+  const toY = (v: number) => S - (pad + ((v + 1) / 2) * (S - 2 * pad));
+
+  let cxN = 0, cyN = 0;
+  for (const p of contour) { cxN += p.x; cyN += p.y; }
+  cxN /= contour.length;
+  cyN /= contour.length;
+  const centerX = toX(cxN), centerY = toY(cyN);
+  let maxR = 0;
+  for (const p of contour) {
+    const dx = toX(p.x) - centerX, dy = toY(p.y) - centerY;
+    maxR = Math.max(maxR, Math.hypot(dx, dy));
+  }
+
+  ctx.save();
+  ctx.beginPath();
+  for (let i = 0; i < contour.length; i++) {
+    const p = contour[i];
+    const x = toX(p.x), y = toY(p.y);
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.closePath();
+  ctx.clip();
+
+  const grad = ctx.createRadialGradient(centerX, centerY, 0, centerX, centerY, maxR * 1.1);
+  grad.addColorStop(0.0, "rgba(255,255,255,0.30)");
+  grad.addColorStop(0.45, "rgba(255,255,255,0.24)");
+  grad.addColorStop(0.75, "rgba(255,255,255,0.12)");
+  grad.addColorStop(1.0, "rgba(255,255,255,0)");
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, S, S);
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  // UV-space centroid — needed by the "drift" variant's boundary-growth
+  // effect (PainPatchMesh) so it zooms around the region's actual center,
+  // not the quad's geometric center (the contour isn't necessarily
+  // centered within its own projector box).
+  return { tex, centerUV: [centerX / S, 1 - centerY / S] };
+}
+
+
 /* ---------- React components ---------- */
 
 function useHeadGeometry(): BuiltHead | null {
@@ -647,6 +1221,453 @@ function useHeadGeometry(): BuiltHead | null {
   }, [gltf]);
 }
 
+/**
+ * Active tab: four explorations of "pain exists inside the porcelain,
+ * viewed through a thin layer" rather than "a shape painted on top" (see
+ * HeadViewMode's docblock). All four share the same volumetric mask
+ * (drawPainVolumeMask — a multi-stop radial gradient clipped to the
+ * region's actual shape, NOT a Gaussian blur; see its own docblock) and the
+ * same color (tokens.pain, Vagalume's real #4F86F7 at their own
+ * --intensity-3/2/1 opacities baked into the mask itself) — the point of
+ * comparing them is the MOTION language, not the color or falloff:
+ *  - "diffusion": completely static. The baseline — does the volumetric,
+ *    embedded look work at all, before adding any motion?
+ *  - "breathing": a real scale pulse now, not just opacity — the region
+ *    genuinely grows slightly and returns, synced to the same ~5.7s cycle
+ *    as the opacity fade so both read as one inhale/exhale. Plain and
+ *    symmetric on purpose (no direction-varied noise, no resistance-biased
+ *    easing like Swell/Current) — a calm breath, not a swell.
+ *  - "current": replaces the old "pigment-motion" entirely, and has been
+ *    redesigned twice since (a restrained directional flow, too subtle to
+ *    perceive; then an exaggerated liquid current with a moving sheen).
+ *    Now: volumetric FOG with actual apparent depth — see fogHeightRaw/
+ *    fogHeight's docblocks and their use in PainPatchMesh's fragment
+ *    shader for the techniques faking real depth/relief on a flat decal
+ *    with no depth buffer to work with: layered noise at different scales
+ *    all drifting along ONE shared wind direction (was three unrelated
+ *    vectors, which read as turbulence rather than wind), a 4-tap blur for
+ *    a billowy rather than blotchy/height-map look, fake bump-mapped
+ *    lighting on the field's own gradient, and its own (softer than
+ *    Swell's) edge fade so it feels like dispersing into nothing rather
+ *    than ending at a boundary. Boundary itself still stays completely
+ *    stable (no growth) — its identity is the fog's internal volume, not a
+ *    shape change.
+ *  - "drift": two effects layered together, both under uDrift.
+ *    (1) Internal density — a slowly domain-warped noise field modulating
+ *    density within the shape. A prior version of this whole variant used
+ *    concentric rings traveling outward from the centroid instead; that
+ *    was dropped entirely because a ring is an immediately recognizable
+ *    mathematical pattern — it reads as "a shader effect", not "a material
+ *    phenomenon". Value noise drifting slowly through UV space has no such
+ *    tell — closer to pigment suspended in resin or clouds under frosted
+ *    glass.
+ *    (2) Boundary growth — the region's apparent edge itself slowly
+ *    expands and recedes, like a mass pressing outward against
+ *    resistance (an asymmetric easing curve biased to linger near its
+ *    peak, not a neutral symmetric pulse). This deliberately REVERSES the
+ *    "boundary stays perfectly stable" rule the other three variants
+ *    still honor — a considered exception for this variant specifically,
+ *    not a regression of it.
+ * `animate=false` (used by the Aggregation tab, which reuses this exact
+ * treatment "without animation") freezes breathing's pulse, the current's
+ * flow, and both Swell effects at their resting state regardless of which
+ * variant is selected — same visual language, just stilled.
+ */
+export type PainVariant = "diffusion" | "breathing" | "current" | "drift";
+
+/**
+ * Deterministic 0..1 seed from a region id — so each region gets its own
+ * stable animation phase offset (see PainPatchMesh's uPhase) instead of
+ * every selected region animating in perfect lockstep off the same global
+ * clock. Stable across renders (same id -> same seed always), no need to
+ * persist anything.
+ */
+function hashSeed(id: string): number {
+  let h = 0;
+  for (let i = 0; i < id.length; i++) {
+    h = (Math.imul(31, h) + id.charCodeAt(i)) | 0;
+  }
+  return ((h >>> 0) % 10000) / 10000;
+}
+
+/**
+ * Per-region multiplier on Swell's boundary-growth amplitude — 1.0 (no
+ * change) for every region except left_jaw/right_jaw, which have less
+ * margin between their visible contour and their box's real edge than most
+ * regions, so full-amplitude growth there exposes the underlying mesh's
+ * actual (jagged, low-poly) clipped boundary. Deliberately NOT fixed by
+ * changing the region's box/geometry (an earlier attempt did that and it
+ * broke Selection, since RegionMesh's hit-testing shares that same
+ * decal.fillGeom) — this only scales the shader math inside
+ * PainPatchMesh, which Selection never touches.
+ */
+function growthScaleForId(id: HeadRegionId): number {
+  if (id === "left_jaw" || id === "right_jaw") return 0.5;
+  return 1.0;
+}
+
+function PainPatchMesh({
+  decal, color, variant, animate, seed, growthScale,
+}: {
+  decal: RegionDecal;
+  color: THREE.Color;
+  variant: PainVariant;
+  animate: boolean;
+  /** 0..1, from hashSeed(id) — desynchronizes this region's animation from
+      every other selected region's, so multiple selections don't pulse/
+      breathe/drift in perfect unison. */
+  seed: number;
+  /** From growthScaleForId(id) — 1.0 for almost every region, lower only
+      for regions where Swell's full growth amplitude exposes the mesh's
+      real edge (see that function's docblock). */
+  growthScale: number;
+}) {
+  const matRef = useRef<THREE.ShaderMaterial>(null);
+  // No `dense` option anymore — the off-center secondary blob it used to
+  // draw for "pigment-motion" was distorting the region's actual outline
+  // into something that didn't match its real shape. All four variants
+  // now share the exact same correctly-shaped mask.
+  const { tex: maskTex, centerUV } = useMemo(
+    () => drawPainVolumeMask(decal.contour),
+    [decal.contour],
+  );
+  useEffect(() => () => maskTex.dispose(), [maskTex]);
+
+  // NOT gated by `animate` — these select which variant's LOOK renders
+  // (edge transparency, pigment tint, etc.), independent of whether time
+  // is actually progressing. Aggregation reuses whichever variant is
+  // selected, frozen — with the old `animate &&` gate here, freezing meant
+  // these all zeroed out, which silently fell back to plain Diffusion's
+  // look instead of a still frame of the actual selected variant. Only
+  // `animate` itself (below, in useFrame) controls whether time moves.
+  const pulse = variant === "breathing";
+  // Directional current — see PainVariant's docblock. No geometry
+  // distortion at all (unlike Swell): its identity is the flow itself, not
+  // a shape change.
+  const current = variant === "current";
+  const drift = variant === "drift";
+
+  useFrame(({ clock }) => {
+    const m = matRef.current;
+    // Freezing here (not by zeroing the gates above) means a frozen frame
+    // still shows the variant's real look — each region's uPhase offset
+    // (see hashSeed) means pt = uPhase at freeze, a fixed but non-zero,
+    // per-region-distinct snapshot, not every region collapsing to an
+    // identical resting state.
+    if (m && animate) m.uniforms.uTime.value = clock.elapsedTime;
+  });
+
+  return (
+    <mesh geometry={decal.fillGeom} renderOrder={4} raycast={() => null}>
+      <shaderMaterial
+        ref={matRef}
+        transparent
+        depthWrite={false}
+        depthTest
+        polygonOffset
+        polygonOffsetFactor={-4}
+        polygonOffsetUnits={-4}
+        side={THREE.FrontSide}
+        toneMapped={false}
+        uniforms={{
+          uMask: { value: maskTex },
+          uColor: { value: color },
+          uCenter: { value: new THREE.Vector2(centerUV[0], centerUV[1]) },
+          uTime: { value: 0 },
+          // Scaled up so distinct regions land at meaningfully different
+          // points across all the animation cycles here (some period in
+          // the ~5s range, some in the ~70s range) instead of just a
+          // fraction-of-a-second offset that the slowest cycles would
+          // barely register.
+          uPhase: { value: seed * 500.0 },
+          uPulse: { value: pulse ? 1 : 0 },
+          uCurrent: { value: current ? 1 : 0 },
+          uDrift: { value: drift ? 1 : 0 },
+          uGrowthScale: { value: growthScale },
+        }}
+        vertexShader={/* glsl */ `
+          varying vec2 vUv;
+          void main() {
+            vUv = uv;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `}
+        fragmentShader={/* glsl */ `
+          uniform sampler2D uMask;
+          uniform vec3 uColor;
+          uniform vec2 uCenter;
+          uniform float uTime;
+          uniform float uPhase;
+          uniform float uPulse;
+          uniform float uCurrent;
+          uniform float uDrift;
+          uniform float uGrowthScale;
+          varying vec2 vUv;
+
+          // Compact value noise + 2-octave fbm — enough for an organic,
+          // non-repeating-looking cloud texture at this scale. No center
+          // point, no radial symmetry, nothing that reads as "a formula".
+          float hash(vec2 p) {
+            return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+          }
+          float valueNoise(vec2 p) {
+            vec2 i = floor(p);
+            vec2 f = fract(p);
+            vec2 u = f * f * (3.0 - 2.0 * f);
+            float a = hash(i);
+            float b = hash(i + vec2(1.0, 0.0));
+            float c = hash(i + vec2(0.0, 1.0));
+            float d = hash(i + vec2(1.0, 1.0));
+            return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+          }
+          float fbm(vec2 p) {
+            float v = 0.0;
+            float amp = 0.5;
+            for (int i = 0; i < 2; i++) {
+              v += amp * valueNoise(p);
+              p *= 2.0;
+              amp *= 0.5;
+            }
+            return v;
+          }
+
+          // Current's volumetric fog: three layers at different scale/speed/
+          // weight, like fog banks at different distances — moving at
+          // different relative rates is what actually reads as depth/
+          // parallax, not just "a noise pattern moving". Used both as a
+          // height field (the fog's density) and, via its own spatial
+          // gradient (see main()), as a fake surface to light like a bump
+          // map — that combination is what gives it physical relief instead
+          // of reading as a flat pattern.
+          // Frequencies raised substantially (1/2.2/4 -> 3/7/13) — these were
+          // tuned relative to the FULL 0-1 UV space, but each region only
+          // occupies a small fraction of it, so at the old frequencies
+          // (especially "far", weight 0.5) barely any real variation
+          // happened within a typical region's actual footprint at all —
+          // that's almost certainly why no effect was visible.
+          // ONE shared wind direction now (was three unrelated per-layer
+          // vectors) — that's what was making it read as churning/
+          // turbulent instead of something being pushed by a consistent
+          // breeze. Each layer still drifts at its own speed and with a
+          // slight sideways component of its own (closer wisps drift
+          // faster/looser), but they all broadly go the same way. Higher-
+          // frequency layers also slowed proportionally more than their
+          // frequency increase, so nothing reads as jittery — "slow wind"
+          // means every layer feels unhurried, not just the coarsest one.
+          float fogHeightRaw(vec2 uv, float t) {
+            vec2 wind = normalize(vec2(1.0, 0.28));
+            vec2 windPerp = vec2(-wind.y, wind.x);
+            // Speed raised (far/mid/near: 0.018/0.024/0.03 -> 0.05/0.09/0.15)
+            // and the spread between them widened, not just scaled evenly —
+            // distinct rates of change across the three layers is part of
+            // what makes the motion itself feel more alive, not just faster.
+            vec2 farOff = wind * (t * 0.05) + windPerp * (t * 0.008);
+            vec2 midOff = wind * (t * 0.09) + windPerp * (t * -0.02);
+            vec2 nearOff = wind * (t * 0.15) + windPerp * (t * 0.03);
+            float far = valueNoise(uv * 3.0 + farOff);
+            float mid = valueNoise(uv * 7.0 + midOff);
+            float near = valueNoise(uv * 13.0 + nearOff);
+            return far * 0.5 + mid * 0.32 + near * 0.18;
+          }
+          // Cheap 4-tap blur on top of the raw field — real fog billows
+          // (soft, continuous) rather than reading as a height-map's
+          // blotchy contour lines, which is what the raw field alone looked
+          // like once its contrast was widened to actually be visible.
+          float fogHeight(vec2 uv, float t) {
+            float blurEps = 0.025;
+            float c = fogHeightRaw(uv, t);
+            float n = fogHeightRaw(uv + vec2(0.0, blurEps), t);
+            float s = fogHeightRaw(uv - vec2(0.0, blurEps), t);
+            float e = fogHeightRaw(uv + vec2(blurEps, 0.0), t);
+            float w = fogHeightRaw(uv - vec2(blurEps, 0.0), t);
+            return c * 0.4 + (n + s + e + w) * 0.15;
+          }
+
+          void main() {
+            // Phased time — every animation below reads this instead of
+            // uTime directly, so each region (uPhase differs per instance,
+            // see hashSeed) lands at a different point in every cycle
+            // rather than all selected regions moving in perfect lockstep.
+            float pt = uTime + uPhase;
+
+            // Boundary growth (drift only): a mass pushing outward against
+            // resistance. Deliberately overrides the "boundary stays
+            // perfectly stable" rule the other three variants still follow
+            // — this one is meant to feel like it's straining against its
+            // own edge. Implemented by zooming the MASK SAMPLING inward
+            // around the region's real centroid (uCenter) rather than
+            // resizing any actual geometry — decal.fillGeom's mesh already
+            // extends well past the visible contour (the projector box is
+            // deliberately oversized for the same reason the outline never
+            // clips on curved surfaces), so there's real room for the
+            // apparent edge to push into before it would ever hit the
+            // mesh's own boundary. growthT uses pow(t, 0.45): exponent < 1
+            // biases the curve to spend MORE time near its peak (sustained
+            // press) with a comparatively quicker release, instead of a
+            // symmetric sine — that asymmetry is what reads as resistance
+            // rather than a neutral pulse.
+            float growT = 0.5 + 0.5 * sin(pt * 0.35);
+            float growthT = pow(growT, 0.45);
+            // Non-uniform (was a uniform isotropic zoom — read as a balloon
+            // inflating, not a morph). Sampling noise over the ANGLE around
+            // the centroid means different parts of the boundary push out
+            // by different amounts at any given moment, which is what
+            // actually reads as organic morphing rather than uniform
+            // scaling. Amplitude also raised (0.14 -> 0.20 base, up to
+            // ~0.34 combined with the directional multiplier) since the
+            // previous version was too subtle to register as "growth" at
+            // all.
+            vec2 toCenter = vUv - uCenter;
+            float angle = atan(toCenter.y, toCenter.x);
+            float dirNoise = fbm(vec2(cos(angle), sin(angle)) * 2.0 + pt * 0.02);
+            // Breathing: a real scale pulse now, not just opacity — plain
+            // and symmetric (no direction-varied noise, no resistance-
+            // biased easing like Swell has), synced to the SAME cycle as
+            // the opacity fade below (pt * 1.1) so it reads as one coherent
+            // inhale/exhale rather than two unrelated pulses. Small
+            // amplitude (8%) — a calm breath, not a swell.
+            float breatheGrowth = uPulse * 0.08 * (0.5 + 0.5 * sin(pt * 1.1));
+            // Current never grows/distorts the shape — see PainVariant's
+            // docblock — so it contributes nothing to growth at all.
+            // uGrowthScale: per-region multiplier (see growthScaleForId in
+            // PainPatchMesh) — left_jaw/right_jaw specifically don't have as
+            // much margin between their visible contour and their box's
+            // real edge as most regions, so Swell's growth there reached
+            // far enough to expose the underlying mesh's actual (jagged,
+            // low-poly) clipped boundary. Scaling down growth for just
+            // those two avoids it WITHOUT touching the shared region
+            // geometry/box (which Selection's hit-testing also depends on
+            // — widening the box last time fixed the edge but broke
+            // Selection, since both consume the same decal.fillGeom).
+            // Defaults to 1.0 everywhere else — no other region's growth
+            // changes at all.
+            float growth = growthT * (0.4 + 1.3 * dirNoise) * uDrift * 0.34 * uGrowthScale
+              + breatheGrowth;
+            vec2 grownUv = uCenter + toCenter / (1.0 + growth);
+
+            // Alpha comes from the mask, which already bakes in Vagalume's
+            // real intensity-3/2/1 opacities (0.30 peak).
+            float mask = texture2D(uMask, grownUv).a;
+            float norm = clamp(mask / 0.30, 0.0, 1.0);
+            // Drift: an extra exponent pushes the falloff to fade
+            // earlier/harder toward the rim, so the edge reads as soft and
+            // translucent (more visibly "viewed through porcelain") instead
+            // of ending as a fairly solid disc right up to the boundary.
+            // Current gets an even stronger version — fog dispersing at its
+            // edges should feel softer/more gradual than Swell's "viewed
+            // through a thin layer" edge, more like it's thinning out into
+            // nothing than fading behind a surface. Only affects the outer
+            // falloff — norm=1 at the true center stays 1 regardless of
+            // exponent, so the dense core is unaffected either way.
+            float edgeExp = 1.0 + uDrift * 0.85 + uCurrent * 1.7;
+            norm = pow(norm, edgeExp);
+            // Peak raised for Current specifically (0.30 -> 0.5) so the fog
+            // effect itself is easier to actually see — every other variant
+            // stays at Vagalume's real intensity-3 (0.30).
+            float basePeak = mix(0.30, 0.5, uCurrent);
+            float shaped = norm * basePeak;
+            float breathe = 1.0 - uPulse * 0.3 * (0.5 + 0.5 * sin(pt * 1.1));
+            // Current: volumetric fog now, not liquid — replaces that
+            // entirely (this variant keeps getting redesigned, which is
+            // fine; its whole job is exploring options). "3D within the
+            // region" means it needs actual apparent depth/relief, not a
+            // flat pattern, since there's no real volume available on a
+            // decal (no depth buffer to work with). Two techniques fake
+            // that convincingly: (1) fogHeight above layers three noise
+            // scales at different speeds — like fog banks at different
+            // distances, moving at different relative rates, which is what
+            // reads as parallax/depth rather than one flat layer sliding;
+            // (2) treating that combined field as a HEIGHT and deriving its
+            // gradient (via finite differences) to build a fake surface
+            // normal, then lighting that normal like a bump map with a
+            // fixed light direction — the fog's peaks and valleys actually
+            // catch light and fall into shadow the way real fog volume
+            // does, instead of just varying in flat opacity.
+            float fogEps = 0.01;
+            float h = fogHeight(vUv, pt);
+            float hX = fogHeight(vUv + vec2(fogEps, 0.0), pt) - fogHeight(vUv - vec2(fogEps, 0.0), pt);
+            float hY = fogHeight(vUv + vec2(0.0, fogEps), pt) - fogHeight(vUv - vec2(0.0, fogEps), pt);
+            // z lowered (0.55 -> 0.3) — steeper apparent relief, so the
+            // bump-lit shading actually reads as dimensional instead of
+            // nearly flat.
+            // z lowered further (0.3 -> 0.15) — steeper apparent relief, so
+            // peaks/valleys cast noticeably more dramatic light/shadow,
+            // which is the biggest lever for "real physical bulk" rather
+            // than "flat lit pattern".
+            vec3 fogNormal = normalize(vec3(-hX, -hY, 0.15));
+            vec3 fogLightDir = normalize(vec3(0.4, 0.6, 0.7));
+            float fogLit = clamp(dot(fogNormal, fogLightDir), 0.0, 1.0);
+            // Range eased back slightly (0.05-1.0 -> 0.12-1.0) now that the
+            // 4-tap blur above is doing real work softening transitions —
+            // the earlier extreme range was compensating for a blotchy,
+            // un-blurred field; with the blur in place that much contrast
+            // isn't needed and was pushing it toward "patchy" rather than
+            // "billowy".
+            float fogDensity = mix(0.12, 1.0, h);
+            float currentDensity = mix(1.0, fogDensity, uCurrent);
+            shaped *= currentDensity;
+            // Brighten lit "peaks", darken shadowed "valleys" — range eased
+            // slightly (0.55-1.5 -> 0.65-1.35) for the same reason.
+            float fogShade = mix(0.65, 1.35, fogLit);
+            vec3 currentColor = mix(uColor, uColor * fogShade, uCurrent);
+            // Drift: internal density only — the boundary growth above is
+            // a separate, deliberate effect; this stays on the original
+            // vUv (not grownUv) so the two read as independent.
+            //
+            // A single noise field translating at a constant speed (the
+            // first version) is mathematically a texture scrolling —
+            // uniform motion always reads as mechanical no matter how it's
+            // tuned. Domain warp (a second, coarser noise field distorting
+            // the sampling coordinates of the first, rather than the first
+            // just translating) plus a slow, asymmetric rate oscillator
+            // (rateOsc — lingers in a calmer state longer than an actively-
+            // shifting one) fixed that. But the result then read as smoke/
+            // fog, not something heavy — domain-warped fbm IS the standard
+            // smoke shader technique, so that's not a coincidence:
+            // Heavy/viscous, not smoke: domain-warped fbm is literally the
+            // standard smoke/fog technique, and it was reading exactly
+            // like that — wispy, wind-blown. Three changes to shift it
+            // from "gas" to "mass": (1) valueNoise instead of fbm here —
+            // dropping the fine turbulent octave that gave it that wispy
+            // detail, leaving one large-scale layer; (2) much larger blob
+            // scale (2.2/1.1 -> 1.2/0.6) so what's left is a few big, slow
+            // shapes, not many small ones; (3) far gentler warp strength
+            // (2.1 -> 0.7) and slower speed (roughly a third) so it
+            // deforms gradually instead of swirling. fbm (with its finer
+            // detail) stays in use elsewhere (dirNoise, pigmentNoise) —
+            // this is specific to Swell's internal density only.
+            float rateOsc = pow(0.5 + 0.5 * sin(pt * 0.09), 2.2);
+            float warpTime = pt * (0.12 + 0.35 * rateOsc);
+            float driftTime = pt * (0.12 + 0.35 * rateOsc);
+
+            vec2 warpField = vec2(
+              valueNoise(vUv * 0.6 + vec2(warpTime * 0.012, warpTime * -0.009)),
+              valueNoise(vUv * 0.6 + vec2(warpTime * -0.010 + 5.2, warpTime * 0.011 + 1.7))
+            );
+            vec2 warpedUv = vUv * 1.2 + (warpField - 0.5) * 0.7
+              + vec2(driftTime * 0.012, -driftTime * 0.010);
+            float cloud = valueNoise(warpedUv);
+            // Floor raised (0.2 -> 0.82) — the fog was modulating overall
+            // peak alpha enough that a region's apparent intensity (and,
+            // combined with each region's independent uPhase, how it
+            // compared to other selected regions at any given moment)
+            // wasn't reliable. This must stay legible for two reasons: it
+            // needs to be clear which regions are selected (especially in
+            // Aggregation, a comparison view), and once this connects to
+            // Vagalume's real --intensity-1..5 tokens, that mapping has to
+            // hold steady — not something the fog quietly overrides. The
+            // fog still shifts texture (which parts read a touch denser or
+            // softer), just never enough to dim the region as a whole.
+            float density = mix(1.0, mix(0.82, 1.0, cloud), uDrift);
+            float alpha = shaped * breathe * density;
+            gl_FragColor = vec4(currentColor, alpha);
+          }
+        `}
+      />
+    </mesh>
+  );
+}
+
 type RegionMeshProps = {
   id: HeadRegionId;
   decal: RegionDecal;
@@ -654,10 +1675,17 @@ type RegionMeshProps = {
   onToggle: (id: HeadRegionId) => void;
   selectedColor: THREE.Color;
   lineColor: THREE.Color;
+  /** False for the Active/Aggregation tabs — no hover, no click, just the
+      static selected-fill look (a placeholder; the real "pain beneath
+      porcelain" visual language for those tabs is a separate design pass,
+      not this one). */
+  interactive?: boolean;
+  /** False for Active/Aggregation — fill only, no outline stroke. */
+  showOutline?: boolean;
 };
 
 function RegionMesh({
-  id, decal, selected, onToggle, selectedColor, lineColor,
+  id, decal, selected, onToggle, selectedColor, lineColor, interactive = true, showOutline = true,
 }: RegionMeshProps) {
   const fillMatRef = useRef<THREE.MeshBasicMaterial>(null);
   const outlineMatRef = useRef<THREE.MeshBasicMaterial>(null);
@@ -706,7 +1734,8 @@ function RegionMesh({
       <mesh
         geometry={decal.fillGeom}
         renderOrder={4}
-        onPointerMove={(e: ThreeEvent<PointerEvent>) => {
+        raycast={interactive ? undefined : () => null}
+        onPointerMove={interactive ? (e: ThreeEvent<PointerEvent>) => {
           if (!e.uv) return;
           const inside = pointInPolygon(e.uv.x * 2 - 1, e.uv.y * 2 - 1, decal.contour);
           if (inside) {
@@ -719,18 +1748,18 @@ function RegionMesh({
             setHovered(false);
             document.body.style.cursor = "";
           }
-        }}
-        onPointerOut={() => {
+        } : undefined}
+        onPointerOut={interactive ? () => {
           setHovered(false);
           document.body.style.cursor = "";
-        }}
-        onClick={(e: ThreeEvent<MouseEvent>) => {
+        } : undefined}
+        onClick={interactive ? (e: ThreeEvent<MouseEvent>) => {
           if (!e.uv) return;
           const inside = pointInPolygon(e.uv.x * 2 - 1, e.uv.y * 2 - 1, decal.contour);
           if (!inside) return;
           e.stopPropagation();
           onToggle(id);
-        }}
+        } : undefined}
       >
         <meshBasicMaterial
           ref={fillMatRef}
@@ -742,12 +1771,14 @@ function RegionMesh({
           polygonOffset
           polygonOffsetFactor={-4}
           polygonOffsetUnits={-4}
-          alphaTest={0.05}
           side={THREE.FrontSide}
           toneMapped={false}
         />
       </mesh>
-      {/* Outline decal — always visible, thin stroke from same contour. */}
+      {/* Outline decal — thin stroke from same contour. Skipped entirely for
+          Active/Aggregation (showOutline=false): fill only, no boundary
+          line. */}
+      {showOutline && (
       <mesh geometry={decal.outlineGeom} raycast={() => null} renderOrder={5}>
         <meshBasicMaterial
           ref={outlineMatRef}
@@ -759,21 +1790,43 @@ function RegionMesh({
           polygonOffset
           polygonOffsetFactor={-6}
           polygonOffsetUnits={-6}
-          alphaTest={0.05}
           side={THREE.FrontSide}
           toneMapped={false}
         />
       </mesh>
+      )}
     </group>
   );
 }
 
+/**
+ * Four independent visual states of the same underlying head/regions data —
+ * a Pain Representation Lab, not four different heads. All four share the
+ * exact same base mesh, camera, lighting, and material (see HeadMesh/Head3D
+ * below); only which overlay layer renders on top varies.
+ *  - empty: bare porcelain, no lines, no regions, no interaction. A person
+ *    without pain.
+ *  - selection: today's existing interactive editing tool — anatomical
+ *    lines, all region outlines, hover, click-to-toggle, blue fill.
+ *  - active: non-interactive. Shows only the currently-selected regions.
+ *    Reuses the Selection tab's fill rendering as a structural placeholder
+ *    for now — the actual "pain beneath porcelain" visual language is a
+ *    separate design pass, not implemented yet.
+ *  - aggregation: identical to active for now (no animation exists yet to
+ *    strip out, and no historical-data model exists yet to represent).
+ */
+export type HeadViewMode = "empty" | "selection" | "active" | "aggregation";
+
 type HeadContentProps = {
   selected: HeadRegionId[];
   onToggle: (id: HeadRegionId) => void;
+  mode: HeadViewMode;
+  /** Which Active-tab visual exploration to render (see PainVariant's
+      docblock). Only affects Active/Aggregation; ignored otherwise. */
+  painVariant: PainVariant;
 };
 
-function HeadMesh({ selected, onToggle }: HeadContentProps) {
+function HeadMesh({ selected, onToggle, mode, painVariant }: HeadContentProps) {
   const tokens = useTokens();
   const built = useHeadGeometry();
   const selectedSet = useMemo(() => new Set(selected), [selected]);
@@ -876,18 +1929,24 @@ function HeadMesh({ selected, onToggle }: HeadContentProps) {
           clearcoat={0.08}
           clearcoatRoughness={0.85}
           envMapIntensity={0.65}
+          // DoubleSide: safety net for the procedural skirt added in
+          // extendMeshDownward — its winding is computed to face outward,
+          // but this guarantees the extension renders correctly regardless.
+          side={THREE.DoubleSide}
         />
       </mesh>
       {/* Anatomical contour lines. Hierarchy now comes from color (desaturated
           gray vs. blue), not opacity alone, so this can stay legible at 0.58
-          instead of being dimmed into illegibility. */}
-      {edges && (
+          instead of being dimmed into illegibility. Hidden only in "empty"
+          — the bare-porcelain, no-overlays state. */}
+      {mode !== "empty" && edges && (
         <lineSegments geometry={edges} renderOrder={2} raycast={() => null}>
           <lineBasicMaterial color={tokens.lineStrong} transparent opacity={0.58} toneMapped={false} />
         </lineSegments>
       )}
-      {/* Selectable regions on the actual head surface */}
-      {HEAD_REGION_IDS.map((id) => {
+      {/* Selection: today's full interactive editing tool, all 17 regions
+          (most render as an outline only, tinted/filled on hover/select). */}
+      {mode === "selection" && HEAD_REGION_IDS.map((id) => {
         const d = built.regions[id];
         if (!d) return null;
         return (
@@ -902,6 +1961,24 @@ function HeadMesh({ selected, onToggle }: HeadContentProps) {
           />
         );
       })}
+      {/* Active/Aggregation: "pain beneath porcelain" — see PainVariant's
+          docblock. Aggregation reuses the exact same treatment, just frozen
+          (animate=false). */}
+      {(mode === "active" || mode === "aggregation") && HEAD_REGION_IDS.filter((id) => selectedSet.has(id)).map((id) => {
+        const d = built.regions[id];
+        if (!d) return null;
+        return (
+          <PainPatchMesh
+            key={id}
+            decal={d}
+            color={tokens.pain}
+            variant={painVariant}
+            animate={mode === "active"}
+            seed={hashSeed(id)}
+            growthScale={growthScaleForId(id)}
+          />
+        );
+      })}
     </group>
   );
 }
@@ -910,7 +1987,7 @@ function Fallback() {
   return null;
 }
 
-export function Head3D({ selected, onToggle }: HeadContentProps) {
+export function Head3D({ selected, onToggle, mode, painVariant }: HeadContentProps) {
   return (
     <div className="w-full h-full">
       <Canvas
@@ -918,10 +1995,26 @@ export function Head3D({ selected, onToggle }: HeadContentProps) {
         // cutting off the neck/cervical selectable regions at the bottom
         // edge. This keeps the full neck in frame while still pushing most
         // of the shoulder blob below it.
-        // Pulled in (z 2.9 -> 2.35) so the shoulders/torso extend past the
-        // canvas edges and the head/upper neck fill the composition. Angle
-        // and target unchanged.
-        camera={{ position: [0, 0.2, 2.35], fov: 32 }}
+        // Moved back out (z 2.35 -> 2.9) rather than dollying in — a closer
+        // camera would exaggerate perspective (the face growing
+        // disproportionately relative to the shoulders) and shrink the
+        // margin before regions near the frame edge start clipping. The
+        // "shoulders/torso bleed off the canvas" composition instead comes
+        // from the model's own world scale (see buildHead).
+        // Y raised 0.2 -> 0.256, matching the model's scale increase
+        // (2.05/1.6 = 1.28125, same ratio applied to target Y below): this
+        // Y is an ABSOLUTE world coordinate, not a fraction of the model's
+        // height, so raising the model's scale without also raising this
+        // shifts the effective view center down relative to the model's own
+        // proportions — that's what pulled the shoulder's raw flat cutoff
+        // up into frame after the last scale change. Re-scaling this by the
+        // same factor restores the original, already-tuned crop margins.
+        // z pulled back further (2.9 -> 3.25, ~12%) for more headroom above
+        // the crown and to keep neck/cervical fully in frame — this only
+        // changes distance (zoom), not target Y, angle, or FOV; the mesh
+        // extension above means this can be as generous as the composition
+        // wants without ever risking exposing the torso cutoff.
+        camera={{ position: [0, 0.256, 3.25], fov: 32 }}
         dpr={[1, 2]}
         // ACES + moderate exposure. See the KNOWN UNRESOLVED BUG note on the
         // material above — this combination still measures flat via pixel
@@ -946,6 +2039,14 @@ export function Head3D({ selected, onToggle }: HeadContentProps) {
         <hemisphereLight args={["#f8f8f6", "#eeece8", 0.45]} />
         <directionalLight position={[2.6, 3, 1.8]} intensity={1.05} color="#ffffff" />
         <directionalLight position={[-2.5, 0.6, 2.2]} intensity={0.3} color="#f6f5f2" />
+        {/* Soft backlight — from behind and above (the face points +Z, so
+            this sits at -Z), low intensity, cool-neutral. Purpose is only to
+            give the silhouette (ears, jaw, neck, shoulders) a gentle edge
+            definition against the canvas atmosphere, like soft daylight from
+            behind rather than a studio rim: no shadow casting, and kept well
+            below the key light's intensity so it reads as ambient
+            separation, not a visible highlight or added contrast. */}
+        <directionalLight position={[0, 1.3, -2.8]} intensity={0.22} color="#eef1f6" />
         <Suspense fallback={<Fallback />}>
           {/* Procedural environment (a plain white enclosing sphere baked
               into an env map) instead of an HDRI preset — presets fetch from
@@ -959,7 +2060,7 @@ export function Head3D({ selected, onToggle }: HeadContentProps) {
               <meshBasicMaterial color="#f4f3ef" side={THREE.BackSide} />
             </mesh>
           </Environment>
-          <HeadMesh selected={selected} onToggle={onToggle} />
+          <HeadMesh selected={selected} onToggle={onToggle} mode={mode} painVariant={painVariant} />
         </Suspense>
         <OrbitControls
           // Camera + target both shifted up (was centered on the whole bust
@@ -967,7 +2068,10 @@ export function Head3D({ selected, onToggle }: HeadContentProps) {
           // pushes the abrupt, blobby shoulder cutoff mostly below the
           // visible frame, the way a cropped bust photo would be composed,
           // without touching the underlying mesh at all.
-          target={[0, 0.2, 0]}
+          // Y raised 0.2 -> 0.256 in step with the camera position above —
+          // must track the model's scale (see that comment) or the shoulder
+          // cutoff creeps back into frame.
+          target={[0, 0.256, 0]}
           enablePan={false}
           enableZoom={false}
           // Tightened again (0.75pi -> 0.62pi on the bottom) — the neck's

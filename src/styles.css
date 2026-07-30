@@ -110,17 +110,28 @@
      headache-tracker/src/index.css (--bg-home and --border-default), so this
      spike shows roughly how it'll look once merged in rather than an
      invented placeholder. */
-  /* Warm, Vagalume-aligned page background — no cool blue stop, so the
-     canvas card doesn't look like a foreign patch. */
-  --page-gradient: linear-gradient(to bottom, #FFFFFF 0%, #FFFFFF 0.3%, #F5EFE1 100%);
+  /* Matches Vagalume's actual --bg-home exactly (headache-tracker/src/index.css)
+     — a previous pass here swapped in a warm cream stop instead, reasoning it
+     would keep the canvas card from looking like "a foreign patch"; on
+     review that traded away the cooler "morning light" feel that's the
+     actual point of the Vagalume palette, so reverting to the real value. */
+  --page-gradient: linear-gradient(to bottom, #FFFFFF 0%, #FFFFFF 0.3%, #F5F8FF 100%);
   /* White — now that the head has real lighting/shading (soft sculptural
      shadowing from the scene lights), separation from the canvas comes
      from that shading itself, not from a taupe/ivory lightness gap. */
   --canvas-surface: #FFFFFF;
+  /* Only a hair cooler/deeper than --canvas-surface (see the canvas div's
+     radial-gradient in routes/index.tsx) — the two together read as gentle
+     atmosphere around the sculpture, not a visible gradient edge. */
+  --canvas-surface-edge: #F6F8FB;
   /* Warm off-white porcelain, sampled from the reference egg's midtones
      (~rgb(216,210,204)). Almost white but with a faint warm cast so the
      surface reads as material, not paper. Volume comes from lighting/shading,
-     not from a strong base hue. */
+     not from a strong base hue.
+     Reverted to this original GitHub-pull value — a later pass brightened
+     it to #f6f2ea for a "brighter ceramic" request, but that changed the
+     head's appearance in a way that wasn't wanted; back to the value the
+     rest of the material/lighting setup was originally tuned against. */
   --surface: #ecebe6;
   --head-line: oklch(0.72 0.03 255);
   /* Warm dark taupe (not blue-gray) so contour lines live in the same
@@ -130,6 +141,16 @@
   /* Matches the Headache Tracker's brand blue (--accent-base / --accent-hover). */
   --head-selected: #4F86F7;
   --head-selected-glow: #5A92FF;
+  /* Active/Aggregation tabs: pain-beneath-porcelain color. Same #4F86F7 as
+     --head-selected — this is Vagalume's actual brand blue, used at
+     --intensity-3 (rgba(79,134,247,0.30), see headache-tracker/src/index.css)
+     as the peak/core opacity for the volumetric falloff in
+     drawPainVolumeMask. Their own Vagalume case study explicitly discarded
+     a continuous color gradient in favor of five discrete blue-opacity
+     tones for intensity — placeholder pending real integration, at which
+     point this should source --intensity-1..5 directly instead of one
+     fixed tone. */
+  --pain-color: #4F86F7;
 }
 
 .dark {

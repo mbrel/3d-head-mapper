@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useState, useCallback } from "react";
-import { Head3D } from "@/components/Head3D";
+import { Head3D, type HeadViewMode, type PainVariant } from "@/components/Head3D";
 import { PortfolioHeader } from "@/components/PortfolioHeader";
 import { PortfolioFooter } from "@/components/PortfolioFooter";
 import {
@@ -8,6 +8,30 @@ import {
   HEAD_REGION_LABELS,
   type HeadRegionId,
 } from "@/lib/headRegions";
+
+// Pain Representation Lab: four independent visual states over the same
+// underlying head + selection data (see HeadViewMode's docblock in
+// Head3D.tsx for what each one renders and why).
+const TABS: { id: HeadViewMode; label: string }[] = [
+  { id: "empty", label: "Empty" },
+  { id: "selection", label: "Selection" },
+  { id: "active", label: "Active" },
+  { id: "aggregation", label: "Aggregation" },
+];
+
+// Active tab only — three explorations of the "pain beneath porcelain"
+// visual language, switchable live for comparison (see PainVariant's
+// docblock in Head3D.tsx for what each one actually does).
+// Labels/hints describe the actual animation, not the original metaphor —
+// several of these drifted from their first name as the effects underneath
+// them changed. `id` stays stable (used throughout Head3D.tsx); only the
+// display text changed here.
+const PAIN_VARIANTS: { id: PainVariant; label: string; hint: string }[] = [
+  { id: "diffusion", label: "Diffusion", hint: "Static — soft embedded color, no motion" },
+  { id: "breathing", label: "Breathing", hint: "Grows slightly and returns, opacity fading in sync — a calm inhale/exhale" },
+  { id: "current", label: "Fog", hint: "Billowy fog drifts slowly in one direction and fades softly at the edges; boundary stays still" },
+  { id: "drift", label: "Swell", hint: "Boundary swells and recedes unevenly against resistance, while density redistributes internally like a viscous gel" },
+];
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -30,6 +54,8 @@ export const Route = createFileRoute("/")({
 
 function Index() {
   const [selected, setSelected] = useState<HeadRegionId[]>([]);
+  const [mode, setMode] = useState<HeadViewMode>("selection");
+  const [painVariant, setPainVariant] = useState<PainVariant>("diffusion");
 
   const toggle = useCallback((id: HeadRegionId) => {
     setSelected((prev) =>
@@ -49,17 +75,76 @@ function Index() {
             3D headache map
           </h1>
           <p className="mt-2 max-w-xl text-sm text-muted-foreground">
-            Drag to rotate. Tap a region on the front, sides or back of the head
-            to select or deselect it. Region IDs match the existing 2D map.
+            {mode === "selection"
+              ? "Drag to rotate. Tap a region on the front, sides or back of the head to select or deselect it. Region IDs match the existing 2D map."
+              : "Drag to rotate."}
           </p>
         </header>
 
+        {/* Pain Representation Lab tabs — same underlying head + selection,
+            four independent renderings of it (see HeadViewMode in
+            Head3D.tsx). Switching tabs never clears `selected`. */}
+        <div className="mb-6 inline-flex gap-1 rounded-full border p-1">
+          {TABS.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setMode(tab.id)}
+              className={
+                "rounded-full px-3 py-1.5 text-xs font-medium transition-colors " +
+                (mode === tab.id
+                  ? "bg-secondary text-foreground"
+                  : "text-muted-foreground hover:text-foreground")
+              }
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        {mode === "active" && (
+          <div className="mb-6 flex flex-wrap items-center gap-2">
+            {PAIN_VARIANTS.map((v) => (
+              <button
+                key={v.id}
+                type="button"
+                onClick={() => setPainVariant(v.id)}
+                title={v.hint}
+                className={
+                  "rounded-full border px-3 py-1.5 text-xs font-medium transition-colors " +
+                  (painVariant === v.id
+                    ? "border-transparent bg-secondary text-foreground"
+                    : "text-muted-foreground hover:text-foreground")
+                }
+              >
+                {v.label}
+              </button>
+            ))}
+          </div>
+        )}
+
         <div className="grid gap-6 md:grid-cols-[1fr_260px]">
           <div
-            className="relative aspect-square w-full overflow-hidden rounded-2xl border"
-            style={{ background: "var(--canvas-surface)" }}
+            // Border removed and radius matched to Vagalume's actual card
+            // radius (headache-tracker/src/index.css --radius-card: 1.5rem)
+            // instead of Spike's own --radius-2xl (18px) — separation from
+            // the page now comes from the canvas-surface/page-gradient tone
+            // gap alone, the way Vagalume's cards work, not from an outline.
+            // Radial "atmosphere" replacing the flat fill: brightest right
+            // behind where the head sits (~38% down, matching the crop),
+            // fading to a hair cooler tone at the edges. The stops are only
+            // ~2% apart in lightness and the ellipse covers nearly the whole
+            // canvas, so there's no visible ring or vignette — just enough
+            // that the sculpture reads as gently lit within a space, not
+            // pasted on a flat card.
+            className="relative aspect-square w-full overflow-hidden"
+            style={{
+              background:
+                "radial-gradient(ellipse 75% 70% at 50% 38%, var(--canvas-surface) 0%, var(--canvas-surface-edge) 100%)",
+              borderRadius: "1.5rem",
+            }}
           >
-            <Head3D selected={selected} onToggle={toggle} />
+            <Head3D selected={selected} onToggle={toggle} mode={mode} painVariant={painVariant} />
             <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 text-[11px] uppercase tracking-[0.18em] text-muted-foreground">
               drag to rotate
             </div>
