@@ -1492,6 +1492,14 @@ function PainPatchMesh({
           // frequency layers also slowed proportionally more than their
           // frequency increase, so nothing reads as jittery — "slow wind"
           // means every layer feels unhurried, not just the coarsest one.
+          // Cold-morning-mist field.
+          //   1. ONE shared, slow wind direction for every layer (drift, not
+          //      churn).
+          //   2. A very low-frequency domain warp, moving SLOWER than the
+          //      wind, gently deforming the sampling coordinates so billows
+          //      roll, split and merge rather than rigidly translating.
+          //   3. Strict noise hierarchy — large billows carry the weight,
+          //      medium adds variation, fine detail only breaks up gradients.
           float fogHeightRaw(vec2 uv, float t) {
             vec2 wind = normalize(vec2(1.0, 0.28));
             vec2 windPerp = vec2(-wind.y, wind.x);
@@ -1596,7 +1604,12 @@ function PainPatchMesh({
             float s = fogHeightRaw(uv - vec2(0.0, blurEps), t);
             float e = fogHeightRaw(uv + vec2(blurEps, 0.0), t);
             float w = fogHeightRaw(uv - vec2(blurEps, 0.0), t);
-            return c * 0.4 + (n + s + e + w) * 0.15;
+            float v = c * 0.4 + (n + s + e + w) * 0.15;
+            // Contrast expansion: layered value noise (plus the blur above)
+            // clusters tightly around 0.5, which is exactly why the fog read
+            // as one uniform wash. Stretching the field around its mean is
+            // what turns it into readable cloud pockets and thin gaps.
+            return clamp((v - 0.5) * 1.6 + 0.5, 0.0, 1.0);
           }
 
           void main() {
