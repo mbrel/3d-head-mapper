@@ -1461,13 +1461,19 @@ function PainPatchMesh({
             // and the spread between them widened, not just scaled evenly —
             // distinct rates of change across the three layers is part of
             // what makes the motion itself feel more alive, not just faster.
-            vec2 farOff = wind * (t * 0.05) + windPerp * (t * 0.008);
-            vec2 midOff = wind * (t * 0.09) + windPerp * (t * -0.02);
-            vec2 nearOff = wind * (t * 0.15) + windPerp * (t * 0.03);
+            // Speed raised for visible-but-elegant drift (far/mid/near:
+            // 0.05/0.09/0.15 -> 0.08/0.14/0.22) — the billow now registers as
+            // motion while every layer still feels unhurried.
+            vec2 farOff = wind * (t * 0.08) + windPerp * (t * 0.008);
+            vec2 midOff = wind * (t * 0.14) + windPerp * (t * -0.02);
+            vec2 nearOff = wind * (t * 0.22) + windPerp * (t * 0.03);
+            // Weights rebalanced toward the larger billows (0.5/0.32/0.18 ->
+            // 0.55/0.30/0.15) so a few big slow cloud shapes dominate with only
+            // a touch of fine detail — reads as fog, not grit.
             float far = valueNoise(uv * 3.0 + farOff);
             float mid = valueNoise(uv * 7.0 + midOff);
             float near = valueNoise(uv * 13.0 + nearOff);
-            return far * 0.5 + mid * 0.32 + near * 0.18;
+            return far * 0.55 + mid * 0.30 + near * 0.15;
           }
           // Cheap 4-tap blur on top of the raw field — real fog billows
           // (soft, continuous) rather than reading as a height-map's
@@ -1559,12 +1565,15 @@ function PainPatchMesh({
             // nothing than fading behind a surface. Only affects the outer
             // falloff — norm=1 at the true center stays 1 regardless of
             // exponent, so the dense core is unaffected either way.
-            float edgeExp = 1.0 + uDrift * 0.85 + uCurrent * 1.7;
+            // Current's edge eased (uCurrent * 1.7 -> * 1.0) so the cloud
+            // fills more of the region and fades gently to nothing rather
+            // than cutting to a tight ring — fuller, more elegant fog.
+            float edgeExp = 1.0 + uDrift * 0.85 + uCurrent * 1.0;
             norm = pow(norm, edgeExp);
-            // Peak raised for Current specifically (0.30 -> 0.5) so the fog
-            // effect itself is easier to actually see — every other variant
-            // stays at Vagalume's real intensity-3 (0.30).
-            float basePeak = mix(0.30, 0.5, uCurrent);
+            // Peak raised for Current (0.30 -> 0.72) so the fog reads as a
+            // present cloud, not a faint haze — still well under 1.0 so it
+            // stays translucent, never a flat solid patch.
+            float basePeak = mix(0.30, 0.72, uCurrent);
             float shaped = norm * basePeak;
             float breathe = 1.0 - uPulse * 0.3 * (0.5 + 0.5 * sin(pt * 1.1));
             // Current: volumetric fog now, not liquid — replaces that
@@ -1603,12 +1612,17 @@ function PainPatchMesh({
             // un-blurred field; with the blur in place that much contrast
             // isn't needed and was pushing it toward "patchy" rather than
             // "billowy".
-            float fogDensity = mix(0.12, 1.0, h);
+            // Floor raised (0.12 -> 0.38) now that the cloud needs to carry
+            // visible mass across the whole region — sparse wisps (the old
+            // 0.12 floor) read as barely-there noise, not fog. Top stays 1.0
+            // so the densest peaks still read fully.
+            float fogDensity = mix(0.38, 1.0, h);
             float currentDensity = mix(1.0, fogDensity, uCurrent);
             shaped *= currentDensity;
-            // Brighten lit "peaks", darken shadowed "valleys" — range eased
-            // slightly (0.55-1.5 -> 0.65-1.35) for the same reason.
-            float fogShade = mix(0.65, 1.35, fogLit);
+            // Brighten lit "peaks", darken shadowed "valleys" — range widened
+            // (0.65-1.35 -> 0.5-1.5) so the dimensional light/shadow reads
+            // clearly and the cloud gains real bulk/relief.
+            float fogShade = mix(0.5, 1.5, fogLit);
             vec3 currentColor = mix(uColor, uColor * fogShade, uCurrent);
             // Drift: internal density only — the boundary growth above is
             // a separate, deliberate effect; this stays on the original
