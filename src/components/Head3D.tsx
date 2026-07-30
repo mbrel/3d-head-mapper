@@ -1494,7 +1494,7 @@ function PainPatchMesh({
             float far = noiseEvolve(wuv * 7.0 + farOff, t * 0.10);
             float mid = noiseEvolve(wuv * 16.0 + midOff, t * 0.16);
             float near = valueNoise(wuv * 34.0 + nearOff);
-            return far * 0.62 + mid * 0.27 + near * 0.11;
+            return far * 0.66 + mid * 0.26 + near * 0.08;
           }
           // Cheap 4-tap blur on top of the raw field — real fog billows
           // (soft, continuous) rather than reading as a height-map's
@@ -1512,7 +1512,7 @@ function PainPatchMesh({
             // clusters tightly around 0.5, which is exactly why the fog read
             // as one uniform wash. Stretching the field around its mean is
             // what turns it into readable cloud pockets and thin gaps.
-            return clamp((v - 0.5) * 1.9 + 0.5, 0.0, 1.0);
+            return clamp((v - 0.5) * 1.6 + 0.5, 0.0, 1.0);
           }
 
           void main() {
@@ -1653,7 +1653,7 @@ function PainPatchMesh({
             // Lit tops of billows brighten clearly; shadow side stays soft
             // (floor 0.68 rather than 0.5) so relief reads as volume, not
             // embossing. Gamma on fogLit biases the range toward the light.
-            float fogShade = mix(0.88, 1.32, pow(fogLit, 0.7));
+            float fogShade = mix(0.96, 1.24, pow(fogLit, 0.7));
             vec3 currentColor = mix(uColor, uColor * fogShade, uCurrent);
             // Drift: internal density only — the boundary growth above is
             // a separate, deliberate effect; this stays on the original
