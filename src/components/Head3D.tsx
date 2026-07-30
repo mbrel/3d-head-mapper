@@ -1618,7 +1618,7 @@ function PainPatchMesh({
             // fixed light direction — the fog's peaks and valleys actually
             // catch light and fall into shadow the way real fog volume
             // does, instead of just varying in flat opacity.
-            float fogEps = 0.01;
+            float fogEps = 0.014;
             float h = fogHeight(vUv, pt);
             float hX = fogHeight(vUv + vec2(fogEps, 0.0), pt) - fogHeight(vUv - vec2(fogEps, 0.0), pt);
             float hY = fogHeight(vUv + vec2(0.0, fogEps), pt) - fogHeight(vUv - vec2(0.0, fogEps), pt);
@@ -1629,7 +1629,7 @@ function PainPatchMesh({
             // peaks/valleys cast noticeably more dramatic light/shadow,
             // which is the biggest lever for "real physical bulk" rather
             // than "flat lit pattern".
-            vec3 fogNormal = normalize(vec3(-hX, -hY, 0.15));
+            vec3 fogNormal = normalize(vec3(-hX, -hY, 0.30));
             vec3 fogLightDir = normalize(vec3(0.4, 0.6, 0.7));
             float fogLit = clamp(dot(fogNormal, fogLightDir), 0.0, 1.0);
             // Range eased back slightly (0.05-1.0 -> 0.12-1.0) now that the
@@ -1644,7 +1644,7 @@ function PainPatchMesh({
             // mist at any moment and the rest stays airy. A small ambient
             // floor keeps the gaps as thin haze rather than holes.
             float pocket = smoothstep(0.22, 0.82, h);
-            float fogDensity = 0.22 + 0.85 * pocket;
+            float fogDensity = 0.28 + 0.80 * pocket;
             // Interior gets the full contrast; the outer falloff (norm) keeps
             // the silhouette soft by damping pocket contrast near the rim.
             fogDensity = mix(mix(0.45, 1.0, h), fogDensity, smoothstep(0.05, 0.45, norm));
@@ -1653,7 +1653,7 @@ function PainPatchMesh({
             // Lit tops of billows brighten clearly; shadow side stays soft
             // (floor 0.68 rather than 0.5) so relief reads as volume, not
             // embossing. Gamma on fogLit biases the range toward the light.
-            float fogShade = mix(0.68, 1.46, pow(fogLit, 0.75));
+            float fogShade = mix(0.88, 1.32, pow(fogLit, 0.7));
             vec3 currentColor = mix(uColor, uColor * fogShade, uCurrent);
             // Drift: internal density only — the boundary growth above is
             // a separate, deliberate effect; this stays on the original
