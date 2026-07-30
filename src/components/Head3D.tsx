@@ -1654,7 +1654,7 @@ function PainPatchMesh({
             // (floor 0.68 rather than 0.5) so relief reads as volume, not
             // embossing. Gamma on fogLit biases the range toward the light.
             float fogShade = mix(0.96, 1.24, pow(fogLit, 0.7));
-            vec3 currentColor = mix(uColor, vec3(0.0, 0.8, 0.0) * fogShade, uCurrent); // DEBUG2
+            vec3 currentColor = mix(uColor, uColor * fogShade, uCurrent);
             // Drift: internal density only — the boundary growth above is
             // a separate, deliberate effect; this stays on the original
             // vUv (not grownUv) so the two read as independent.
