@@ -1454,39 +1454,65 @@ function PainPatchMesh({
           // frequency layers also slowed proportionally more than their
           // frequency increase, so nothing reads as jittery — "slow wind"
           // means every layer feels unhurried, not just the coarsest one.
+          // Pseudo-3D noise: continuously crossfades between two decorrelated
+          // lattices, so the field FORMS AND DISSOLVES in place instead of
+          // only translating. This is what separates "clouds evolving" from
+          // "a texture sliding across the mesh".
+          float noiseEvolve(vec2 p, float e) {
+            float a = valueNoise(p);
+            float b = valueNoise(p + vec2(19.31, 7.77));
+            return mix(a, b, 0.5 + 0.5 * sin(e));
+          }
+          // Cold-morning-mist field.
+          //   1. ONE shared, slow wind direction for every layer (drift, not
+          //      churn).
+          //   2. A very low-frequency domain warp, moving SLOWER than the
+          //      wind, gently deforming the sampling coordinates so billows
+          //      roll, split and merge rather than rigidly translating.
+          //   3. Strict noise hierarchy — large billows carry the weight,
+          //      medium adds variation, fine detail only breaks up gradients.
           float fogHeightRaw(vec2 uv, float t) {
             vec2 wind = normalize(vec2(1.0, 0.28));
             vec2 windPerp = vec2(-wind.y, wind.x);
-            // Speed raised (far/mid/near: 0.018/0.024/0.03 -> 0.05/0.09/0.15)
-            // and the spread between them widened, not just scaled evenly —
-            // distinct rates of change across the three layers is part of
-            // what makes the motion itself feel more alive, not just faster.
-            // Speed raised for visible-but-elegant drift (far/mid/near:
-            // 0.05/0.09/0.15 -> 0.08/0.14/0.22) — the billow now registers as
-            // motion while every layer still feels unhurried.
-            vec2 farOff = wind * (t * 0.08) + windPerp * (t * 0.008);
-            vec2 midOff = wind * (t * 0.14) + windPerp * (t * -0.02);
-            vec2 nearOff = wind * (t * 0.22) + windPerp * (t * 0.03);
-            // Weights rebalanced toward the larger billows (0.5/0.32/0.18 ->
-            // 0.55/0.30/0.15) so a few big slow cloud shapes dominate with only
-            // a touch of fine detail — reads as fog, not grit.
-            float far = valueNoise(uv * 3.0 + farOff);
-            float mid = valueNoise(uv * 7.0 + midOff);
-            float near = valueNoise(uv * 13.0 + nearOff);
-            return far * 0.55 + mid * 0.30 + near * 0.15;
+
+            // Domain warp: coarse (freq ~1.4) and slow (0.02-0.03 rate), with
+            // a small amplitude — enough to reshape cloud contours over time,
+            // never enough to read as wobble or turbulence.
+            float wt = t * 0.025;
+            vec2 warp = vec2(
+              valueNoise(uv * 6.0 + vec2(wt, -wt * 0.7)),
+              valueNoise(uv * 6.0 + vec2(-wt * 0.8 + 11.4, wt * 0.9 + 3.1))
+            ) - 0.5;
+            vec2 wuv = uv + warp * 0.10;
+
+            vec2 farOff = wind * (t * 0.045);
+            vec2 midOff = wind * (t * 0.075) + windPerp * (t * -0.012);
+            vec2 nearOff = wind * (t * 0.12) + windPerp * (t * 0.018);
+
+            // Big slow billows dominate; each layer also evolves in place at
+            // its own (slow) rate via noiseEvolve.
+            float far = noiseEvolve(wuv * 7.0 + farOff, t * 0.10);
+            float mid = noiseEvolve(wuv * 16.0 + midOff, t * 0.16);
+            float near = valueNoise(wuv * 34.0 + nearOff);
+            return far * 0.66 + mid * 0.26 + near * 0.08;
           }
           // Cheap 4-tap blur on top of the raw field — real fog billows
           // (soft, continuous) rather than reading as a height-map's
           // blotchy contour lines, which is what the raw field alone looked
           // like once its contrast was widened to actually be visible.
           float fogHeight(vec2 uv, float t) {
-            float blurEps = 0.025;
+            float blurEps = 0.012;
             float c = fogHeightRaw(uv, t);
             float n = fogHeightRaw(uv + vec2(0.0, blurEps), t);
             float s = fogHeightRaw(uv - vec2(0.0, blurEps), t);
             float e = fogHeightRaw(uv + vec2(blurEps, 0.0), t);
             float w = fogHeightRaw(uv - vec2(blurEps, 0.0), t);
-            return c * 0.4 + (n + s + e + w) * 0.15;
+            float v = c * 0.4 + (n + s + e + w) * 0.15;
+            // Contrast expansion: layered value noise (plus the blur above)
+            // clusters tightly around 0.5, which is exactly why the fog read
+            // as one uniform wash. Stretching the field around its mean is
+            // what turns it into readable cloud pockets and thin gaps.
+            return clamp((v - 0.5) * 1.6 + 0.5, 0.0, 1.0);
           }
 
           void main() {
@@ -1592,7 +1618,7 @@ function PainPatchMesh({
             // fixed light direction — the fog's peaks and valleys actually
             // catch light and fall into shadow the way real fog volume
             // does, instead of just varying in flat opacity.
-            float fogEps = 0.01;
+            float fogEps = 0.014;
             float h = fogHeight(vUv, pt);
             float hX = fogHeight(vUv + vec2(fogEps, 0.0), pt) - fogHeight(vUv - vec2(fogEps, 0.0), pt);
             float hY = fogHeight(vUv + vec2(0.0, fogEps), pt) - fogHeight(vUv - vec2(0.0, fogEps), pt);
@@ -1603,7 +1629,7 @@ function PainPatchMesh({
             // peaks/valleys cast noticeably more dramatic light/shadow,
             // which is the biggest lever for "real physical bulk" rather
             // than "flat lit pattern".
-            vec3 fogNormal = normalize(vec3(-hX, -hY, 0.15));
+            vec3 fogNormal = normalize(vec3(-hX, -hY, 0.30));
             vec3 fogLightDir = normalize(vec3(0.4, 0.6, 0.7));
             float fogLit = clamp(dot(fogNormal, fogLightDir), 0.0, 1.0);
             // Range eased back slightly (0.05-1.0 -> 0.12-1.0) now that the
@@ -1612,17 +1638,22 @@ function PainPatchMesh({
             // un-blurred field; with the blur in place that much contrast
             // isn't needed and was pushing it toward "patchy" rather than
             // "billowy".
-            // Floor raised (0.12 -> 0.38) now that the cloud needs to carry
-            // visible mass across the whole region — sparse wisps (the old
-            // 0.12 floor) read as barely-there noise, not fog. Top stays 1.0
-            // so the densest peaks still read fully.
-            float fogDensity = mix(0.38, 1.0, h);
+            // Density is shaped, not flattened: a soft threshold carves the
+            // field into denser cloud pockets and thinner translucent gaps,
+            // so roughly half-to-two-thirds of the region carries visible
+            // mist at any moment and the rest stays airy. A small ambient
+            // floor keeps the gaps as thin haze rather than holes.
+            float pocket = smoothstep(0.22, 0.82, h);
+            float fogDensity = 0.28 + 0.80 * pocket;
+            // Interior gets the full contrast; the outer falloff (norm) keeps
+            // the silhouette soft by damping pocket contrast near the rim.
+            fogDensity = mix(mix(0.45, 1.0, h), fogDensity, smoothstep(0.05, 0.45, norm));
             float currentDensity = mix(1.0, fogDensity, uCurrent);
             shaped *= currentDensity;
-            // Brighten lit "peaks", darken shadowed "valleys" — range widened
-            // (0.65-1.35 -> 0.5-1.5) so the dimensional light/shadow reads
-            // clearly and the cloud gains real bulk/relief.
-            float fogShade = mix(0.5, 1.5, fogLit);
+            // Lit tops of billows brighten clearly; shadow side stays soft
+            // (floor 0.68 rather than 0.5) so relief reads as volume, not
+            // embossing. Gamma on fogLit biases the range toward the light.
+            float fogShade = mix(0.96, 1.24, pow(fogLit, 0.7));
             vec3 currentColor = mix(uColor, uColor * fogShade, uCurrent);
             // Drift: internal density only — the boundary growth above is
             // a separate, deliberate effect; this stays on the original
