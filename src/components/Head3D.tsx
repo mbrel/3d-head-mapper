@@ -1776,11 +1776,41 @@ function PainPatchMesh({
             float mask0 = texture2D(uMask, grownUv).a;
             float norm0 = clamp(mask0 / 0.30, 0.0, 1.0);
             float edgeZone = 1.0 - norm0;
-            vec2 frayNoise = vec2(
-              fogHeightRaw(vUv * 6.0 + vec2(37.1, 5.3), pt) - 0.5,
-              fogHeightRaw(vUv * 6.0 + vec2(9.7, 71.4), pt) - 0.5
-            );
+
+            // PERF (no visual change): the decal mesh is deliberately much
+            // larger than the visible contour (oversized projector box), so
+            // most of its pixels are fully transparent — yet without this
+            // they still ran the entire fog noise chain (~400 valueNoise
+            // evaluations per pixel) before being multiplied out by a zero
+            // mask. Conservative dilated coverage test: fraySample can only
+            // displace the lookup by at most 0.22 * 0.5 = 0.11 per axis, so
+            // a 3x3 grid of taps at that spacing bounds every UV this pixel
+            // could possibly read. If the mask is empty across all of them,
+            // no shader path below can produce visible output.
+            float coverage = 0.0;
+            for (int cx = -1; cx <= 1; cx++) {
+              for (int cy = -1; cy <= 1; cy++) {
+                coverage = max(
+                  coverage,
+                  texture2D(uMask, grownUv + vec2(float(cx), float(cy)) * 0.11).a
+                );
+              }
+            }
+            if (coverage <= 0.0) discard;
+
+            // Gated on uCurrent (a uniform, so the branch is coherent across
+            // every pixel of the draw call and effectively free): these two
+            // fogHeightRaw calls were previously evaluated for every variant
+            // and then zeroed by the `* uCurrent` below.
+            vec2 frayNoise = vec2(0.0);
+            if (uCurrent > 0.5) {
+              frayNoise = vec2(
+                fogHeightRaw(vUv * 6.0 + vec2(37.1, 5.3), pt) - 0.5,
+                fogHeightRaw(vUv * 6.0 + vec2(9.7, 71.4), pt) - 0.5
+              );
+            }
             vec2 fraySample = grownUv + frayNoise * 0.22 * uCurrent * edgeZone;
+
 
             // Alpha comes from the mask, which already bakes in Vagalume's
             // real intensity-3/2/1 opacities (0.30 peak).
