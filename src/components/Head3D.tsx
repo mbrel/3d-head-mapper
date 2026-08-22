@@ -1584,16 +1584,21 @@ function PainPatchMesh({
             // both evolving in place rather than translating. This is what
             // makes billows roll over each other, split and re-merge —
             // "the cloud reforms" instead of "a texture scrolls".
+            // Each warp component reads a DIFFERENTLY ROTATED copy of the
+            // coordinate field, so the warp itself no longer pushes along
+            // the noise grid's own axes (which was reinforcing the
+            // rectangular read instead of breaking it up).
             vec2 warpField = vec2(
-              valueNoise(uv * 1.1 + vec2(11.3, 2.7) + warpT * 0.030),
-              valueNoise(uv * 1.1 + vec2(4.1, 17.9) + warpT * 0.026)
+              valueNoise(rot2(uv, 0.35) * 1.1 + vec2(11.3, 2.7) + warpT * 0.030),
+              valueNoise(rot2(uv, 2.10) * 1.1 + vec2(4.1, 17.9) + warpT * 0.026)
             ) - 0.5;
             vec2 wuv = uv + warpField * 0.75;
             vec2 warp2 = vec2(
-              valueNoise(wuv * 3.1 + vec2(23.7, 6.4) + warpT * 0.055),
-              valueNoise(wuv * 3.1 + vec2(1.9, 44.2) - warpT * 0.048)
+              valueNoise(rot2(wuv, 1.25) * 3.1 + vec2(23.7, 6.4) + warpT * 0.055),
+              valueNoise(rot2(wuv, 3.40) * 3.1 + vec2(1.9, 44.2) - warpT * 0.048)
             ) - 0.5;
             wuv += warp2 * 0.28;
+
 
             // Translation slowed way down (was 0.33/0.27/0.45) — the motion
             // budget moved into the warps above, so the cloud evolves in
