@@ -1982,7 +1982,10 @@ function PainPatchMesh({
             // the same "blends into the surface" reason.
             vec3 fogHighlight = mix(fogBaseColor, vec3(1.0), 0.28);
             float fogLitSoft = mix(0.5, fogLit, 0.88);
-            vec3 currentColor = mix(uColor, mix(fogBaseColor, fogHighlight, fogLitSoft), uCurrent);
+            currentColor = mix(uColor, mix(fogBaseColor, fogHighlight, fogLitSoft), uCurrent);
+            }
+            shaped *= currentDensity;
+
             // Drift: internal density only — the boundary growth above is
             // a separate, deliberate effect; this stays on the original
             // vUv (not grownUv) so the two read as independent.
