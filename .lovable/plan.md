@@ -1,41 +1,36 @@
 ## Goal
-Make the "Fog" pain variant (Active tab, `current` in code) more noticeable and elegant — reading like fog/clouds billowing and drifting into the selected regions — while changing nothing else (geometry, regions, other variants, head material, colors all stay).
+Make the Active "Fog" cheaper to render without changing a single visual aspect of it (same noise field, same motion, same colors, same regions).
 
-## Scope of change
-Only the fog-specific shader math in `src/components/Head3D.tsx`, inside `PainPatchMesh`'s fragment shader (the `uCurrent`-gated branches: `fogHeightRaw`, `fogHeight`, and the `current` block in `main()`). No other variant, no geometry, no CSS tokens, no colors change. The base color (`--pain-color`) and shape (decal contour/mask) are untouched — this is purely about density, motion, and light of the fog.
+## Where the cost actually is (confirmed by reading the shader)
+In `src/components/Head3D.tsx`, `PainPatchMesh`'s fragment shader:
 
-## Current state (confirmed by reading the shader + screenshots)
-The fog is nearly invisible because:
-- `basePeak = 0.5` then multiplied by `fogDensity` (range 0.12→1.0), so average visible alpha is well under 0.25.
-- Edge falloff `edgeExp = 2.7` (pow) shrinks the visible mass to a thin ring.
-- `fogDensity` floor of 0.12 leaves most of the region nearly transparent (sparse wisps, not a cloud).
-- Motion is slow and low-contrast; the billow barely registers as movement.
-- Bump-lit shading range (0.65→1.35) is muted, so volume reads flat.
+- `fogHeightRaw` runs ~9 `valueNoise` calls (cell phase + 2 warp + 2 warp2 + 4 octaves).
+- `fogHeight` calls `fogHeightRaw` **9 times** (isotropic 8-tap blur + center).
+- `main()` calls `fogHeight` **5 times** (center + 4 gradient taps for the fake normal).
 
-## Changes (fog-only tuning)
+That is ~45 `fogHeightRaw` = **~400 noise evaluations per pixel per frame**, for every pixel of the decal mesh.
 
-1. **Raise visible mass / make it read as a cloud, not a wisp**
-   - `basePeak`: `0.5 → 0.72` (more present without going solid/opaque).
-   - `fogDensity`: floor `0.12 → 0.38`, keep top `1.0` (`mix(0.38, 1.0, h)`) — the whole region carries visible cloud, not just sparse patches.
+Two multipliers make it worse, and both are confirmed in the code:
 
-2. **Softer, fuller, more elegant edge**
-   - `edgeExp` for current: `2.7 → 2.0` (`uCurrent * 1.7 → uCurrent * 1.0`) so the cloud fills more of the region and fades gently to nothing rather than cutting to a tight ring.
+1. **The fog math runs for every variant.** The shader is branchless: `uCurrent` is only used in `mix()` calls near the end (lines ~1809, 1906, 1940), so Diffusion, Breathing and Swell pay the full fog cost and then multiply it by zero.
+2. **The fog math runs outside the visible contour.** The decal mesh is deliberately oversized (projector box extends well past the contour), and the mask (`uMask`) is only applied after all the fog work is done — so fully transparent pixels still evaluate ~400 noises.
 
-3. **More billowy, visible motion (still slow and elegant)**
-   - Wind speeds in `fogHeightRaw`: `0.05 / 0.09 / 0.15 → 0.08 / 0.14 / 0.22` — drift reads more clearly but stays unhurried.
-   - Rebalance layer weights toward the larger billows: `0.5 / 0.32 / 0.18 → 0.55 / 0.30 / 0.15`, and slightly raise the mid-frequency so big slow cloud shapes dominate with a touch of fine detail.
-   - Keep one shared wind direction (already correct — that's what makes it read as a breeze, not churning).
+## Changes (no pixel changes)
 
-4. **Stronger dimensional light for elegant volume**
-   - `fogShade` range: `0.65 → 1.35` becomes `0.5 → 1.5` (`mix(0.5, 1.5, fogLit)`) so lit peaks brighten and shadowed valleys deepen — the cloud reads as having real bulk/relief.
-   - Keep `fogNormal` z at `0.15` (already tuned steep enough) and the fixed light direction.
+1. **Early-out on the mask.** Sample `uMask` at the top of `main()` and, when the resulting coverage is ~0, `discard` before any fog/noise work. Pixels that were already fully transparent stay fully transparent.
 
-5. Leave the 4-tap blur (`fogHeight`) as-is — it already softens the field; the new density floor + wider shade range does the visibility work without re-blurring.
+2. **Skip the fog block when `uCurrent < 0.5`.** Wrap the fog computation (`fogHeight`/gradient/density/color, lines ~1842-1940) in a uniform branch and feed neutral values into the existing `mix()` calls in the non-fog case. `uCurrent` is a uniform, so the branch is coherent across every pixel — free on GPU, and mathematically identical because those terms are already multiplied out by `mix(..., uCurrent)`.
+
+3. **Share taps between the blur and the gradient.** The 5 `fogHeight` calls each re-evaluate their own 9-point stencil, and those stencils overlap. Align `fogEps` to the blur lattice and compute the union of the raw samples once (~25 taps instead of 45), reusing them for both the blurred center value and the two finite differences. Same weights, same result, ~45% fewer noise evaluations.
+
+4. **Hoist the constant parts of the noise chain.** `cellPhase` and the two warp fields are recomputed per tap even though several taps share input terms; compute the per-pixel invariants once outside the tap loop.
+
+## Optional (only if the above isn't enough) — flag before doing
+Bake the fog height field into a small offscreen render target (e.g. 256x256) once per frame and sample it in the decal shader instead of evaluating noise per screen pixel. This decouples cost from screen resolution and from the number of selected regions entirely. It is visually near-identical but not bit-identical (bilinear sampling of a baked field), so it is listed as a separate step rather than folded into the above.
+
+## Not doing
+- Lowering `dpr` (currently `[1, 2]`) — that changes how crisp everything looks, not just the fog.
+- Reducing octaves, blur taps, or animation rate — those change the effect.
 
 ## Verification
-After the change, re-capture the same shots (Active → Fog → Forehead, then multiple regions) via Playwright and confirm the regions now read as clearly visible, softly-billowing clouds drifting in one direction with dimensional light — and that Diffusion/Breathing/Swell and the head look identical to before.
-
-## Risk / guardrails
-- `basePeak` stays under ~0.8 so it never looks like a flat solid patch — the point is translucent fog.
-- Only `uCurrent`-gated values move; `uDrift`/`uPulse` paths and the shared mask/contour are untouched, so other variants are unaffected.
-- `toneMapped={false}` on the material is unchanged, so color stays as authored.
+Capture the Active tab with several regions selected before and after, on the same frame time (`uTime` pinned), and diff the images to confirm no visible change; then compare frame timings with all 9 regions selected.
