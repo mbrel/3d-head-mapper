@@ -1558,14 +1558,16 @@ function PainPatchMesh({
             // explicit goal now, closer to mist drifting than any kind of
             // visible scroll. (Swell's own demo speed-up is untouched —
             // this file only touches Fog per this request.)
-            //
-            // Different sub-areas of the SAME region now evolve somewhat
-            // independently instead of moving as one coherent mass — a
-            // coarse per-cell hash offsets each grid cell's own phase
-            // within the domain warp below, so neighboring patches drift
-            // slightly out of step with each other rather than in lockstep.
-            float cellPhase = hash(floor(uv * 2.0)) * 37.0;
+            // Different sub-areas of the SAME region still evolve somewhat
+            // independently, but the phase offset is now a CONTINUOUS very
+            // low-frequency noise field instead of hash(floor(uv * 2.0)).
+            // The old per-cell version was the single most visible artifact:
+            // it stepped time discontinuously across a 0.5-UV grid, so the
+            // fog was literally cut into rectangular blocks whose densities
+            // jumped against each other. Same desynchronisation, no seams.
+            float cellPhase = valueNoise(rot2(uv, 0.7) * 1.3 + vec2(63.1, 12.9)) * 37.0;
             float warpT = wt + cellPhase;
+
 
             // Domain warp: a coarse, very slow, independent noise field
             // perturbs the SAMPLING COORDINATE before the detail layers
