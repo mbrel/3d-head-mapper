@@ -1845,6 +1845,11 @@ function PainPatchMesh({
             // surface rather than sitting on top of it in 2D.
             float basePeak = mix(0.30, 0.52, uCurrent);
             float shaped = norm * basePeak;
+            // PERF (no visual change): alpha is `shaped * breathe * density`
+            // below, so once shaped is zero nothing this pixel computes can
+            // ever be seen — bail out before the fog chain rather than after.
+            if (shaped <= 0.0) discard;
+
             // Reuses the same strained-heartbeat curve as breatheGrowth
             // above (not a separate sin()) so the opacity dip and the
             // scale pulse land on the exact same build-then-release beat —
