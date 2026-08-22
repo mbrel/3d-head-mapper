@@ -1763,18 +1763,22 @@ function PainPatchMesh({
             // breaks through, the release itself is NOT resisted, it's the
             // buildup that was). Period also slowed substantially
             // (1.4s -> 2.8s) — labored and slow, not a lively pulse.
-            float pulsePeriod = 2.8;
-            float pulseT = mod(pt, pulsePeriod) / pulsePeriod;
-            float buildFrac = 0.7;
-            float heartbeat;
-            if (pulseT < buildFrac) {
-              float t1 = pulseT / buildFrac;
-              heartbeat = pow(t1, 3.2);
-            } else {
-              float t2 = (pulseT - buildFrac) / (1.0 - buildFrac);
-              heartbeat = pow(1.0 - t2, 1.4);
-            }
-            float breatheGrowth = uPulse * 0.16 * heartbeat;
+            // (Curve itself now lives in heartbeatAt() above — unchanged.)
+            float heartbeat = heartbeatAt(pt);
+            // The opacity dip used to be driven by this same instant, so the
+            // region reached its widest point and its dimmest point on the
+            // exact same frame — which reads as an animation switching state
+            // rather than something alive. A real inhale expands first and
+            // the change in tone follows it. ~110ms of lag is small enough
+            // that it still reads as one beat, large enough to feel organic.
+            float heartbeatLag = heartbeatAt(pt - 0.11);
+            // Slight directional bias: the growth was perfectly isotropic,
+            // which is exactly what makes a balloon read as a balloon.
+            // Reusing the smooth angular field at ~a fifth of Swell's
+            // influence tilts the expansion gently off-centre without
+            // turning it into Swell's overt morphing.
+            float breatheDir = mix(1.0, 0.6 + 0.8 * dirNoise, 0.22);
+            float breatheGrowth = uPulse * 0.16 * heartbeat * breatheDir;
             // Current never grows/distorts the shape — see PainVariant's
             // docblock — so it contributes nothing to growth at all.
             // uGrowthScale: per-region multiplier (see growthScaleForId in
