@@ -1543,49 +1543,43 @@ function PainPatchMesh({
             // TEMP FOR DEMO RECORDING — warp speed 3x'd (0.006/0.005 ->
             // 0.018/0.015) so the reshaping itself is visibly faster on
             // video. REVERT to 0.006/0.005 after recording.
+            // CLOUD PASS: two chained domain warps (coarse, then finer),
+            // both evolving in place rather than translating. This is what
+            // makes billows roll over each other, split and re-merge —
+            // "the cloud reforms" instead of "a texture scrolls".
             vec2 warpField = vec2(
-              valueNoise(uv * 1.1 + vec2(11.3, 2.7) + warpT * 0.018),
-              valueNoise(uv * 1.1 + vec2(4.1, 17.9) + warpT * 0.015)
+              valueNoise(uv * 1.1 + vec2(11.3, 2.7) + warpT * 0.030),
+              valueNoise(uv * 1.1 + vec2(4.1, 17.9) + warpT * 0.026)
             ) - 0.5;
-            vec2 wuv = uv + warpField * 0.55;
+            vec2 wuv = uv + warpField * 0.75;
+            vec2 warp2 = vec2(
+              valueNoise(wuv * 3.1 + vec2(23.7, 6.4) + warpT * 0.055),
+              valueNoise(wuv * 3.1 + vec2(1.9, 44.2) - warpT * 0.048)
+            ) - 0.5;
+            wuv += warp2 * 0.28;
 
-            // Speeds raised back up (0.025/0.045/0.075 -> 0.05/0.09/0.15,
-            // the original pre-"extremely slow" baseline) — that pass made
-            // the drift so slow it was hard to actually perceive as motion.
-            // "far" ALSO gets an extra speed boost of its own (0.05 -> 0.11)
-            // on top of that: at its low frequency (1.6), a given offset
-            // shifts the pattern only a little visually — a coarse, slow
-            // wave barely changes shape within a small region's footprint
-            // no matter how much time passes — so it needs proportionally
-            // MORE motion than the higher-frequency layers to actually
-            // read as moving at all, which turned out to be why nothing
-            // looked animated even though every uniform genuinely was
-            // updating every frame.
-            // TEMP FOR DEMO RECORDING — speeds 3x'd (0.11/0.09/0.15 ->
-            // 0.33/0.27/0.45, perp components scaled to match) so the
-            // drift reads clearly on video. REVERT to 0.11/0.09/0.15 and
-            // 0.018/-0.02/0.03 after recording.
-            vec2 farOff = wind * (wt * 0.33) + windPerp * (wt * 0.054);
-            vec2 midOff = wind * (wt * 0.27) + windPerp * (wt * -0.06);
-            vec2 nearOff = wind * (wt * 0.45) + windPerp * (wt * 0.09);
-            float far = valueNoise(wuv * 1.6 + farOff);
-            float mid = valueNoise(wuv * 5.0 + midOff);
-            float near = valueNoise(wuv * 11.0 + nearOff);
-            // Fourth, finer octave (freq 21) — gentle internal filaments/
-            // threads rather than a uniform cloud. Small weight (0.08),
-            // taken from "near"'s share, so the overall 0-1 range this
-            // function returns is essentially unchanged — this adds finer
-            // internal STRUCTURE, not more overall density/opacity.
-            float wisp = valueNoise(wuv * 21.0 + nearOff * 1.4);
-            // Weights rebalanced (far/mid/near/wisp: 0.54/0.26/0.12/0.08 ->
-            // 0.40/0.32/0.18/0.10) — "far" was the single biggest
-            // contributor AND, per the speed comment above, the layer that
-            // visually changes the least over time at its low frequency.
-            // Shifting weight toward mid/near/wisp (which genuinely do
-            // read as moving) means more of the FINAL visible signal
-            // actually animates, instead of being dominated by the
-            // near-static layer.
-            return far * 0.40 + mid * 0.32 + near * 0.18 + wisp * 0.10;
+            // Translation slowed way down (was 0.33/0.27/0.45) — the motion
+            // budget moved into the warps above, so the cloud evolves in
+            // place with only a gentle overall drift.
+            vec2 farOff = wind * (wt * 0.06) + windPerp * (wt * 0.012);
+            vec2 midOff = wind * (wt * 0.05) + windPerp * (wt * -0.014);
+            vec2 nearOff = wind * (wt * 0.085) + windPerp * (wt * 0.02);
+            // "billow" transform: 1 - |2n-1| turns smooth value noise into
+            // rounded, bulging masses with creased valleys between them —
+            // the cumulus-puff read from the reference, instead of soft
+            // blurry blotches.
+            float far = 1.0 - abs(2.0 * valueNoise(wuv * 1.9 + farOff) - 1.0);
+            float mid = 1.0 - abs(2.0 * valueNoise(wuv * 4.6 + midOff) - 1.0);
+            float near = 1.0 - abs(2.0 * valueNoise(wuv * 10.0 + nearOff) - 1.0);
+            float wisp = 1.0 - abs(2.0 * valueNoise(wuv * 20.0 + nearOff * 1.4) - 1.0);
+            // Overlapping density: the coarse billows are combined with a
+            // soft max (not a plain average) so masses stack in front of
+            // one another and keep their rounded silhouettes where they
+            // overlap, instead of averaging into one flat wash.
+            float base = max(far, mid * 0.92);
+            base = mix((far + mid) * 0.5, base, 0.65);
+            return clamp(base * 0.78 + near * 0.15 + wisp * 0.07, 0.0, 1.0);
+
           }
           // Cheap 4-tap blur on top of the raw field — real fog billows
           // (soft, continuous) rather than reading as a height-map's
@@ -1598,7 +1592,7 @@ function PainPatchMesh({
             // the artifact was still appearing in some regions (e.g. large
             // ones like the neck, where a cell boundary is more likely to
             // land squarely inside the visible patch).
-            float blurEps = 0.045;
+            float blurEps = 0.028;
             float c = fogHeightRaw(uv, t);
             float n = fogHeightRaw(uv + vec2(0.0, blurEps), t);
             float s = fogHeightRaw(uv - vec2(0.0, blurEps), t);
@@ -1813,7 +1807,7 @@ function PainPatchMesh({
             // apparent relief so the normal responds less sharply to the
             // height field, trading some of that "physical bulk" read for
             // a hazier, less material-like one.
-            vec3 fogNormal = normalize(vec3(-hX, -hY, 0.22));
+            vec3 fogNormal = normalize(vec3(-hX, -hY, 0.16));
             vec3 fogLightDir = normalize(vec3(0.55, 0.5, 0.45));
             float fogLit = clamp(dot(fogNormal, fogLightDir), 0.0, 1.0);
             // Range eased back slightly (0.05-1.0 -> 0.12-1.0) now that the
@@ -1891,7 +1885,7 @@ function PainPatchMesh({
             // base-color softening above — less saturated overall, for
             // the same "blends into the surface" reason.
             vec3 fogHighlight = mix(fogBaseColor, vec3(1.0), 0.28);
-            float fogLitSoft = mix(0.5, fogLit, 0.7);
+            float fogLitSoft = mix(0.5, fogLit, 0.88);
             vec3 currentColor = mix(uColor, mix(fogBaseColor, fogHighlight, fogLitSoft), uCurrent);
             // Drift: internal density only — the boundary growth above is
             // a separate, deliberate effect; this stays on the original
