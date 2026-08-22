@@ -1592,7 +1592,7 @@ function PainPatchMesh({
             // the artifact was still appearing in some regions (e.g. large
             // ones like the neck, where a cell boundary is more likely to
             // land squarely inside the visible patch).
-            float blurEps = 0.045;
+            float blurEps = 0.028;
             float c = fogHeightRaw(uv, t);
             float n = fogHeightRaw(uv + vec2(0.0, blurEps), t);
             float s = fogHeightRaw(uv - vec2(0.0, blurEps), t);
@@ -1807,7 +1807,7 @@ function PainPatchMesh({
             // apparent relief so the normal responds less sharply to the
             // height field, trading some of that "physical bulk" read for
             // a hazier, less material-like one.
-            vec3 fogNormal = normalize(vec3(-hX, -hY, 0.22));
+            vec3 fogNormal = normalize(vec3(-hX, -hY, 0.16));
             vec3 fogLightDir = normalize(vec3(0.55, 0.5, 0.45));
             float fogLit = clamp(dot(fogNormal, fogLightDir), 0.0, 1.0);
             // Range eased back slightly (0.05-1.0 -> 0.12-1.0) now that the
@@ -1885,7 +1885,7 @@ function PainPatchMesh({
             // base-color softening above — less saturated overall, for
             // the same "blends into the surface" reason.
             vec3 fogHighlight = mix(fogBaseColor, vec3(1.0), 0.28);
-            float fogLitSoft = mix(0.5, fogLit, 0.7);
+            float fogLitSoft = mix(0.5, fogLit, 0.88);
             vec3 currentColor = mix(uColor, mix(fogBaseColor, fogHighlight, fogLitSoft), uCurrent);
             // Drift: internal density only — the boundary growth above is
             // a separate, deliberate effect; this stays on the original
