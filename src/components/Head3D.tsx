@@ -1631,7 +1631,7 @@ function PainPatchMesh({
             // Soft remap rather than a hard contrast stretch: broad
             // transitions between dense masses and sparse pockets, no
             // clipped edges anywhere.
-            return smoothstep(0.30, 0.80, v);
+            return smoothstep(0.34, 0.74, v);
           }
 
           // Relief for the fake lighting, taken from the DOMINANT low
@@ -1804,7 +1804,7 @@ function PainPatchMesh({
             // comparable size to the lateral ones — without this the slab's
             // real (very shallow) thickness would make the volume read as a
             // stack of near-identical sheets.
-            float zc = z * 0.45;
+            float zc = z * 0.22;
 
             // Mask + boundary fraying — authoritative region footprint.
             // Sampled per slice at the parallax-offset UV, so the volume
@@ -1840,7 +1840,7 @@ function PainPatchMesh({
             // aware, so the volume has overlapping density regions rather
             // than one uniform wash.
             float pocket = mix(0.55, 1.0, smoothstep(0.30, 0.72, valueNoise3(q * 0.9 + vec3(3.0, 27.0, 11.0))));
-            float fogDensity = mix(0.18, 1.0, h) * pocket;
+            float fogDensity = mix(0.06, 1.0, h) * pocket;
 
             vec3 fogBaseColor = mix(uColor, vec3(1.0), 0.12);
             vec3 fogHighlight = mix(fogBaseColor, vec3(1.0), 0.28);
