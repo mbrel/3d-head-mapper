@@ -1874,7 +1874,17 @@ function PainPatchMesh({
             // Widened (0.01 -> 0.02) for the same reason as blurEps above —
             // sampling the derivative across a slightly larger step dilutes
             // any single-cell noise artifact rather than isolating it.
+            // PERF (no visual change): everything from here to the end of
+            // this block was previously evaluated for EVERY variant and then
+            // multiplied out by `uCurrent` (0 for Diffusion/Breathing/Swell).
+            // It is by far the most expensive code in the shader (5 blurred
+            // fogHeight samples x 9 taps x ~9 valueNoise each). uCurrent is a
+            // uniform, so this branch is coherent across the whole draw call.
+            float currentDensity = 1.0;
+            vec3 currentColor = uColor;
+            if (uCurrent > 0.5) {
             float fogEps = 0.02;
+
             float h = fogHeight(vUv, pt);
             float hX = fogHeight(vUv + vec2(fogEps, 0.0), pt) - fogHeight(vUv - vec2(fogEps, 0.0), pt);
             float hY = fogHeight(vUv + vec2(0.0, fogEps), pt) - fogHeight(vUv - vec2(0.0, fogEps), pt);
