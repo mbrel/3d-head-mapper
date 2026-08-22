@@ -1448,15 +1448,49 @@ function PainPatchMesh({
             p3 += dot(p3, p3.yzx + 33.33);
             return fract((p3.x + p3.y) * p3.z);
           }
+          // Quintic fade (was cubic smoothstep). Cubic is only C1: its second
+          // derivative jumps at every cell boundary. That's invisible in the
+          // raw field but this noise is ALSO differentiated to build the
+          // fog's bump normal, and differentiating a C1 field exposes those
+          // boundaries directly — which is what read as hard internal
+          // creases / angular facets. Quintic is C2, so the lit surface is
+          // continuous across cells and the same billows now look rounded.
           float valueNoise(vec2 p) {
             vec2 i = floor(p);
             vec2 f = fract(p);
-            vec2 u = f * f * (3.0 - 2.0 * f);
+            vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
             float a = hash(i);
             float b = hash(i + vec2(1.0, 0.0));
             float c = hash(i + vec2(0.0, 1.0));
             float d = hash(i + vec2(1.0, 1.0));
             return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+          }
+          // Every octave of value noise lives on the SAME axis-aligned grid,
+          // so its features stack up along x/y and the sum reads rectangular.
+          // Rotating each octave by an irrational-ish angle decorrelates the
+          // grids so no axis survives the sum — the single biggest reason the
+          // cloud looked "geometric".
+          vec2 rot2(vec2 p, float a) {
+            float s = sin(a);
+            float c = cos(a);
+            return vec2(c * p.x - s * p.y, s * p.x + c * p.y);
+          }
+          // Smooth (polynomial) max — a hard max() creases exactly where the
+          // two fields cross, which showed up as straight-ish internal seams
+          // between billows. This blends the crossover over a soft band so
+          // masses still stack and keep rounded silhouettes, without a hard
+          // transition line.
+          float smax(float a, float b, float k) {
+            float h = clamp(0.5 + 0.5 * (a - b) / k, 0.0, 1.0);
+            return mix(b, a, h) + k * h * (1.0 - h);
+          }
+          // Softened billow transform. 1 - |2n-1| has an infinitely sharp
+          // crease at n = 0.5 (|x| is not differentiable at 0), and that
+          // crease is what became visible angular ridges once the field was
+          // lit. sqrt(x*x + e) is the same shape with the tip rounded off.
+          float billow(float n) {
+            float x = 2.0 * n - 1.0;
+            return 1.0 - sqrt(x * x + 0.02);
           }
           float fbm(vec2 p) {
             float v = 0.0;
@@ -1468,6 +1502,7 @@ function PainPatchMesh({
             }
             return v;
           }
+
 
           // Current's volumetric fog: three layers at different scale/speed/
           // weight, like fog banks at different distances — moving at
