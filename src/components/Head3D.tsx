@@ -2129,7 +2129,15 @@ function PainPatchMesh({
             // motion that competes with the beat.
             float breatheField = valueNoise(vUv * 0.9 + vec2(11.3, 4.7) + mod(pt, 1000.0) * 0.004);
             float breatheGrain = mix(1.0, mix(0.90, 1.0, breatheField), uPulse);
-...
+            // Floor stays at 0.82 — the fog was modulating overall peak alpha
+            // enough that a region's apparent intensity (and, combined with
+            // each region's independent uPhase, how it compared to other
+            // selected regions at any given moment) wasn't reliable. This must
+            // stay legible: it needs to be clear which regions are selected
+            // (especially in Aggregation, a comparison view), and once this
+            // connects to Vagalume's real --intensity-1..5 tokens that mapping
+            // has to hold steady. Swell's internal redistribution now happens
+            // through swellExp above (contrast), not here (level).
             float density = mix(1.0, mix(0.82, 1.0, cloud), uDrift) * breatheGrain;
             // Micro warmth at the crest of the beat: a few percent lift
             // toward the highlight at the peak, so the pulse reads as light
