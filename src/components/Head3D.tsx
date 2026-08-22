@@ -2116,7 +2116,7 @@ function PainPatchMesh({
             // patches fall off harder. norm is 1 at the true core, and 1 to
             // any power is 1, so the dense centre is mathematically untouched
             // — only the shape of the outer gradient redistributes.
-            // Gated on uDrift (a uniform) so no other variant's `shaped` —
+            // Gated on uDrift (a uniform) so no other variant's shaped value —
             // Fog's in particular, which already has currentDensity folded
             // into it above — is touched at all.
             if (uDrift > 0.5) {
