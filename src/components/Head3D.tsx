@@ -1331,6 +1331,53 @@ function growthScaleForId(id: HeadRegionId): number {
   return 1.0;
 }
 
+/**
+ * Fog (Active → "Fog") only: the outer face of a shallow, normal-aligned
+ * slab built from the region's own decal geometry.
+ *
+ * Same triangles, same UVs, same normals as decal.fillGeom — every vertex
+ * is simply pushed OUTWARD along its own vertex normal by half the slab's
+ * thickness. So the cross-section of the volume is byte-identical to the
+ * mapped anatomical region (no new shape, no blob, no billboard), and on
+ * curved parts of the head the depth axis follows the local surface rather
+ * than one global world direction.
+ *
+ * The fragment shader then raymarches INWARD from this face (see the
+ * uCurrent branch in PainPatchMesh), so the volume straddles the real
+ * surface: outer half in front of the skin, inner half embedded in it.
+ * Thickness is derived from the region's own bounding sphere so a small
+ * region gets a proportionally small depth.
+ */
+function makeFogSlabGeometry(
+  src: THREE.BufferGeometry,
+): { geom: THREE.BufferGeometry; thickness: number } {
+  src.computeBoundingSphere();
+  const radius = src.boundingSphere?.radius ?? 0.2;
+  // Shallow on purpose: enough depth to read as volume, never enough to
+  // read as an object stuck to the head.
+  const thickness = radius * 0.16;
+  const half = thickness * 0.5;
+
+  const pos = src.attributes.position as THREE.BufferAttribute;
+  const nrm = src.attributes.normal as THREE.BufferAttribute | undefined;
+  const geom = src.clone();
+  if (!nrm) return { geom, thickness };
+  const out = geom.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) {
+    out.setXYZ(
+      i,
+      pos.getX(i) + nrm.getX(i) * half,
+      pos.getY(i) + nrm.getY(i) * half,
+      pos.getZ(i) + nrm.getZ(i) * half,
+    );
+  }
+  out.needsUpdate = true;
+  geom.computeBoundingSphere();
+  return { geom, thickness };
+}
+
+
+
 function PainPatchMesh({
   decal, color, variant, animate, seed, growthScale,
 }: {
@@ -1372,6 +1419,15 @@ function PainPatchMesh({
   const current = variant === "current";
   const drift = variant === "drift";
 
+  // Fog only: the outer face of the normal-aligned slab (see
+  // makeFogSlabGeometry). Every other variant keeps rendering the decal
+  // itself, unchanged.
+  const { geom: slabGeom, thickness: slabThickness } = useMemo(
+    () => makeFogSlabGeometry(decal.fillGeom),
+    [decal.fillGeom],
+  );
+  useEffect(() => () => slabGeom.dispose(), [slabGeom]);
+
   useFrame(({ clock }) => {
     const m = matRef.current;
     // Freezing here (not by zeroing the gates above) means a frozen frame
@@ -1383,7 +1439,11 @@ function PainPatchMesh({
   });
 
   return (
-    <mesh geometry={decal.fillGeom} renderOrder={4} raycast={() => null}>
+    <mesh
+      geometry={current ? slabGeom : decal.fillGeom}
+      renderOrder={4}
+      raycast={() => null}
+    >
       <shaderMaterial
         ref={matRef}
         transparent
@@ -1409,14 +1469,23 @@ function PainPatchMesh({
           uCurrent: { value: current ? 1 : 0 },
           uDrift: { value: drift ? 1 : 0 },
           uGrowthScale: { value: growthScale },
+          // World-space depth of Fog's slab (0 for every other variant, so
+          // their math is bit-for-bit what it was).
+          uThickness: { value: current ? slabThickness : 0 },
         }}
         vertexShader={/* glsl */ `
           varying vec2 vUv;
+          varying vec3 vWorldPos;
+          varying vec3 vWorldNormal;
           void main() {
             vUv = uv;
+            vec4 wp = modelMatrix * vec4(position, 1.0);
+            vWorldPos = wp.xyz;
+            vWorldNormal = normalize(mat3(modelMatrix) * normal);
             gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
           }
         `}
+
         fragmentShader={/* glsl */ `
           uniform sampler2D uMask;
           uniform vec3 uColor;
@@ -1427,7 +1496,11 @@ function PainPatchMesh({
           uniform float uCurrent;
           uniform float uDrift;
           uniform float uGrowthScale;
+          uniform float uThickness;
           varying vec2 vUv;
+          varying vec3 vWorldPos;
+          varying vec3 vWorldNormal;
+
 
           // Compact value noise + 2-octave fbm — enough for an organic,
           // non-repeating-looking cloud texture at this scale. No center
@@ -1611,6 +1684,58 @@ function PainPatchMesh({
             // what turns it into readable cloud pockets and thin gaps.
             return clamp((v - 0.5) * 1.6 + 0.5, 0.0, 1.0);
           }
+
+          // ---- Fog's volumetric slice ------------------------------------
+          // One depth-slice of the Fog volume, evaluated at a parallax-
+          // offset UV inside the SAME organic region. This is deliberately
+          // the exact math the flat Fog path used (mask + boundary fraying,
+          // 4-tap-blurred layered noise, bump-lit fake relief, anatomy/
+          // pocket density, blue/white tint) — nothing about the visual
+          // language changes here. The only addition is zOff, a small
+          // per-slice offset into the noise domain so slices are genuinely
+          // different cross-sections of a 3D field rather than the same 2D
+          // texture stretched along the depth axis.
+          float fogSlice(vec2 uv, float t, float zOff, out vec3 sliceColor) {
+            vec2 nOff = vec2(zOff * 3.7, zOff * -2.9);
+
+            // Mask + boundary fraying — authoritative region footprint.
+            // Sampled per slice at the parallax-offset UV, so the volume
+            // never spreads laterally past the anatomical region.
+            float mask0 = texture2D(uMask, uv).a;
+            float norm0 = clamp(mask0 / 0.30, 0.0, 1.0);
+            float edgeZone = 1.0 - norm0;
+            vec2 frayNoise = vec2(
+              fogHeightRaw(uv * 6.0 + vec2(37.1, 5.3) + nOff, t) - 0.5,
+              fogHeightRaw(uv * 6.0 + vec2(9.7, 71.4) + nOff, t) - 0.5
+            );
+            vec2 fraySample = uv + frayNoise * 0.22 * edgeZone;
+            float mask = texture2D(uMask, fraySample).a;
+            float norm = pow(clamp(mask / 0.30, 0.0, 1.0), 2.3);
+
+            // Height field -> fake relief lighting (unchanged character).
+            float fogEps = 0.02;
+            vec2 suv = uv + nOff;
+            float h = fogHeight(suv, t);
+            float hX = fogHeight(suv + vec2(fogEps, 0.0), t) - fogHeight(suv - vec2(fogEps, 0.0), t);
+            float hY = fogHeight(suv + vec2(0.0, fogEps), t) - fogHeight(suv - vec2(0.0, fogEps), t);
+            vec3 fogNormal = normalize(vec3(-hX, -hY, 0.22));
+            vec3 fogLightDir = normalize(vec3(0.55, 0.5, 0.45));
+            float fogLit = clamp(dot(fogNormal, fogLightDir), 0.0, 1.0);
+
+            float anatomyField = valueNoise(uv * 2.2 + vec2(41.0, 8.0) + nOff + mod(t, 1000.0) * 0.0002);
+            float presence = mix(0.82, 1.08, anatomyField);
+            float pocketField = valueNoise(uv * 1.4 + vec2(3.0, 27.0) + nOff + mod(t, 1000.0) * 0.00015);
+            float pocket = mix(0.5, 1.0, smoothstep(0.32, 0.7, pocketField));
+            float fogDensity = mix(0.35, 1.0, h) * presence * pocket;
+
+            vec3 fogBaseColor = mix(uColor, vec3(1.0), 0.12);
+            vec3 fogHighlight = mix(fogBaseColor, vec3(1.0), 0.28);
+            float fogLitSoft = mix(0.5, fogLit, 0.7);
+            sliceColor = mix(fogBaseColor, fogHighlight, fogLitSoft);
+            return norm * 0.52 * fogDensity;
+          }
+
+
 
           void main() {
             // Phased time — every animation below reads this instead of
@@ -1951,7 +2076,68 @@ function PainPatchMesh({
             // softer), just never enough to dim the region as a whole.
             float density = mix(1.0, mix(0.82, 1.0, cloud), uDrift);
             float alpha = shaped * breathe * density;
+
+            // ---- Fog: raymarch the shallow, normal-aligned slab ----------
+            // The mesh being rasterized for Fog is the OUTER face of a slab
+            // built by pushing this region's own decal vertices out along
+            // their own normals (makeFogSlabGeometry). Here we walk inward
+            // from that face, through the surface, sampling the same fog
+            // field at successive depths. The depth axis is the local
+            // surface normal, so it follows the head's curvature; the
+            // lateral extent is still exactly the mask's organic footprint.
+            //
+            // The tangent frame comes from screen-space derivatives of world
+            // position vs. UV, which is what converts "one step deeper along
+            // the view ray" into "this much UV offset" — that offset is the
+            // parallax you see when the head rotates.
+            vec3 dpdx = dFdx(vWorldPos);
+            vec3 dpdy = dFdy(vWorldPos);
+            vec2 duvdx = dFdx(vUv);
+            vec2 duvdy = dFdy(vUv);
+            float det = duvdx.x * duvdy.y - duvdy.x * duvdx.y;
+            det = (abs(det) < 1e-12) ? 1e-12 : det;
+            vec3 Tw = (duvdy.y * dpdx - duvdx.y * dpdy) / det;
+            vec3 Bw = (-duvdy.x * dpdx + duvdx.x * dpdy) / det;
+            vec3 Nw = normalize(vWorldNormal);
+            vec3 Vw = normalize(cameraPosition - vWorldPos);
+            // View ray decomposed into the slab's own frame. The normal
+            // component is clamped so grazing angles can't blow the UV
+            // offset up into a smear across the whole region.
+            float vN = max(dot(Vw, Nw), 0.30);
+            float uPerLen = dot(Vw, Tw) / max(dot(Tw, Tw), 1e-12);
+            float vPerLen = dot(Vw, Bw) / max(dot(Bw, Bw), 1e-12);
+
+            const int FOG_STEPS = 8;
+            float accA = 0.0;
+            vec3 accC = vec3(0.0);
+            for (int i = 0; i < FOG_STEPS; i++) {
+              if (uCurrent < 0.5) break;
+              // z: 0 at the outer face, 1 at the inner face.
+              float z = (float(i) + 0.5) / float(FOG_STEPS);
+              float depth = z * uThickness;      // world units inward
+              float travel = depth / vN;         // distance along the view ray
+              vec2 uvS = vUv - vec2(uPerLen, vPerLen) * travel;
+              // Envelope: density peaks mid-slab and reaches zero at both
+              // faces, so there is no hard front or back surface — the
+              // volume dissolves rather than ending.
+              float env = sin(3.14159265 * z);
+              env *= env;
+              vec3 sc;
+              float sa = fogSlice(uvS, pt, z * 1.7, sc) * env;
+              // Front-to-back over-compositing. The 2.6/steps factor keeps
+              // the accumulated opacity in the same subtle range the flat
+              // version peaked at, rather than getting denser just because
+              // there are more samples.
+              sa = clamp(sa * 2.6 / float(FOG_STEPS), 0.0, 1.0);
+              accC += (1.0 - accA) * sa * sc;
+              accA += (1.0 - accA) * sa;
+            }
+            if (uCurrent > 0.5) {
+              alpha = accA;
+              currentColor = accA > 0.0001 ? accC / accA : currentColor;
+            }
             gl_FragColor = vec4(currentColor, alpha);
+
           }
         `}
       />
