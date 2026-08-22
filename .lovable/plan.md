@@ -1,41 +1,53 @@
 ## Goal
-Make the "Fog" pain variant (Active tab, `current` in code) more noticeable and elegant — reading like fog/clouds billowing and drifting into the selected regions — while changing nothing else (geometry, regions, other variants, head material, colors all stay).
 
-## Scope of change
-Only the fog-specific shader math in `src/components/Head3D.tsx`, inside `PainPatchMesh`'s fragment shader (the `uCurrent`-gated branches: `fogHeightRaw`, `fogHeight`, and the `current` block in `main()`). No other variant, no geometry, no CSS tokens, no colors change. The base color (`--pain-color`) and shape (decal contour/mask) are untouched — this is purely about density, motion, and light of the fog.
+Give the Active → **Fog** variant real depth: the same organic region, the same procedural fog shader character, but rendered as a shallow 3D volume whose depth axis follows the local head surface normal — not a floating blob, sphere, billboard, or generic cloud.
 
-## Current state (confirmed by reading the shader + screenshots)
-The fog is nearly invisible because:
-- `basePeak = 0.5` then multiplied by `fogDensity` (range 0.12→1.0), so average visible alpha is well under 0.25.
-- Edge falloff `edgeExp = 2.7` (pow) shrinks the visible mass to a thin ring.
-- `fogDensity` floor of 0.12 leaves most of the region nearly transparent (sparse wisps, not a cloud).
-- Motion is slow and low-contrast; the billow barely registers as movement.
-- Bump-lit shading range (0.65→1.35) is muted, so volume reads flat.
+Nothing else changes: no other variant, no head material, no colors, no region shapes, no depth behaviour for any other effect.
 
-## Changes (fog-only tuning)
+## Current state (confirmed by reading `src/components/Head3D.tsx`)
 
-1. **Raise visible mass / make it read as a cloud, not a wisp**
-   - `basePeak`: `0.5 → 0.72` (more present without going solid/opaque).
-   - `fogDensity`: floor `0.12 → 0.38`, keep top `1.0` (`mix(0.38, 1.0, h)`) — the whole region carries visible cloud, not just sparse patches.
+- `makeDecal()` builds `decal.fillGeom` with `THREE.DecalGeometry(surface, def.anchor, orientationEuler(def.direction, def.up), def.size)`, then trims stray fragments. It carries `position`, `uv`, and `normal` attributes — so per-vertex surface normals for the mapped region already exist.
+- `PainPatchMesh` renders that one geometry with a custom `ShaderMaterial` (`transparent`, `depthWrite={false}`, `depthTest`, `polygonOffset -4/-4`, `FrontSide`, `toneMapped={false}`), `renderOrder={4}`.
+- The vertex shader only forwards `vUv`; the fragment shader does everything in decal UV space: `uMask` (organic contour mask, peak alpha 0.30), `fogHeightRaw(uv, t)` (shared wind, domain warp, 3 noise layers, cell-phase), a 4-tap blur, boundary fraying via `fraySample`, bump-style fake lighting from the height gradient, density/pockets, and the blue/white `fogBaseColor`/`fogHighlight` mix — all gated by `uCurrent`.
 
-2. **Softer, fuller, more elegant edge**
-   - `edgeExp` for current: `2.7 → 2.0` (`uCurrent * 1.7 → uCurrent * 1.0`) so the cloud fills more of the region and fades gently to nothing rather than cutting to a tight ring.
+So the region footprint, mask, and fog field are all already UV-space functions. The only missing dimension is depth.
 
-3. **More billowy, visible motion (still slow and elegant)**
-   - Wind speeds in `fogHeightRaw`: `0.05 / 0.09 / 0.15 → 0.08 / 0.14 / 0.22` — drift reads more clearly but stays unhurried.
-   - Rebalance layer weights toward the larger billows: `0.5 / 0.32 / 0.18 → 0.55 / 0.30 / 0.15`, and slightly raise the mid-frequency so big slow cloud shapes dominate with a touch of fine detail.
-   - Keep one shared wind direction (already correct — that's what makes it read as a breeze, not churning).
+## Approach: normal-aligned slab + parallax raymarch (Fog only)
 
-4. **Stronger dimensional light for elegant volume**
-   - `fogShade` range: `0.65 → 1.35` becomes `0.5 → 1.5` (`mix(0.5, 1.5, fogLit)`) so lit peaks brighten and shadowed valleys deepen — the cloud reads as having real bulk/relief.
-   - Keep `fogNormal` z at `0.15` (already tuned steep enough) and the fixed light direction.
+**1. Slab geometry (Fog only)**
 
-5. Leave the 4-tap blur (`fogHeight`) as-is — it already softens the field; the new density floor + wider shade range does the visibility work without re-blurring.
+Add a memoized `fogSlabGeom` derived from `decal.fillGeom`: the same triangles, with each vertex pushed outward along its own vertex normal by `halfThickness` (a small fraction of the head scale — roughly the depth of a shallow surface layer, tuned to be perceptible but never object-like). UVs and normals are copied unchanged, so the region's cross-section is byte-identical to the current decal footprint.
+
+This mesh is used **only** when `variant === "current"`; every other variant keeps rendering `decal.fillGeom` exactly as today. Curved areas are handled automatically because the offset uses per-vertex normals, not one global direction.
+
+**2. Vertex shader additions**
+
+Pass, alongside `vUv`: the local surface normal, and a tangent basis derived from the decal's own UV axes (the same X/Y axes the decal projector used, available per-vertex via derivatives of position w.r.t. UV or by transforming the object-space view vector). From these, compute the view direction expressed in *slab space*: a 2D tangential component (in UV units) plus a normal component. This is what produces genuine parallax when the head rotates.
+
+**3. Fragment shader: 2D field → 3D density field**
+
+Keep every existing function untouched (`fogHeightRaw`, the blur, fray, mask, lighting, colors, breathing). Inside the `uCurrent` branch only, replace the single evaluation with a short fixed-step march (about 8–10 steps) from the slab's front face to its back face:
+
+- At each step, offset the sample UV by `viewDirTangent * stepDepth` (the parallax offset) and evaluate the existing fog field at that UV.
+- Introduce a depth coordinate `z` (0 at the outer face, 1 at the inner face) that (a) perturbs the noise phase slightly per slice so slices are not identical copies — decorrelated depth, not a stretched texture — and (b) drives a smooth density envelope that peaks near the middle of the slab and falls to zero at both faces, so there is no hard front or back surface.
+- Mask and fray are evaluated per-slice at the parallax-offset UV, so the volume never expands laterally beyond the anatomical region and the fraying continues to act on the same boundary.
+- Accumulate front-to-back with standard over-compositing on the existing per-slice color (the current `fogBaseColor`/`fogHighlight` mix driven by the existing fake lighting), then normalise so the total opacity lands at the same subtlety as today rather than becoming denser just because more samples were added.
+
+Result: translucent internal structure, gradual falloff, soft variation at different depths, subtle parallax — with the same palette, motion, wind, warp and breathing as the current version.
+
+**4. Head intersection and occlusion**
+
+The slab is centred on the surface: geometry is offset outward by half the thickness, and the march runs inward through the surface, so the inner half is embedded in the head. Existing per-fragment settings stay as they are (`depthTest` on, `depthWrite={false}`, the existing polygonOffset), so the opaque ceramic head still occludes the genuinely hidden portions of the region. No global depth changes, no changes to any other effect's depth state, no post-processing.
+
+**5. Guardrails**
+
+- If, once rendered, the effect reads as a detached blob or a visible shell edge rather than fog with depth, the fix is to reduce slab thickness and strengthen the face-fade envelope — not to change the shader's visual language.
+- Step count stays small and constant (no dynamic loops) to keep it cheap.
+
+## Files touched
+
+`src/components/Head3D.tsx` only — a new slab-geometry memo, the geometry selection in `PainPatchMesh`, small vertex-shader varyings, and the `uCurrent` branch of the fragment shader.
 
 ## Verification
-After the change, re-capture the same shots (Active → Fog → Forehead, then multiple regions) via Playwright and confirm the regions now read as clearly visible, softly-billowing clouds drifting in one direction with dimensional light — and that Diffusion/Breathing/Swell and the head look identical to before.
 
-## Risk / guardrails
-- `basePeak` stays under ~0.8 so it never looks like a flat solid patch — the point is translucent fog.
-- Only `uCurrent`-gated values move; `uDrift`/`uPulse` paths and the shared mask/contour are untouched, so other variants are unaffected.
-- `toneMapped={false}` on the material is unchanged, so color stays as authored.
+Capture Playwright screenshots of Active → Fog on a curved region (temple) and a flat-ish one (forehead) at several rotations, and compare against Diffusion / Breathing / Swell plus the unselected head to confirm they are unchanged, that the fog stays inside its anatomical footprint, and that it now shows depth and parallax instead of a flat overlay.
