@@ -1738,6 +1738,15 @@ function PainPatchMesh({
             // Same unbounded-time hash precision issue as fogHeightRaw
             // (see its comment) — wrap pt before it drives noise sampling.
             float dirNoise = fbm(vec2(cos(angle), sin(angle)) * 2.0 + mod(pt, 1000.0) * 0.02);
+            // Second angular octave (Swell). dirNoise alone is low-frequency
+            // around the perimeter, so the boundary deformed as three or four
+            // broad lobes slowly rotating — smooth, but not straining. A
+            // higher-frequency layer (3x the angular rate, ~a third of the
+            // amplitude, moving slightly faster) adds local pinches and
+            // bulges between those lobes. Kept as a separate variable so
+            // Breathing can still use the smooth dirNoise on its own.
+            float dirDetail = fbm(vec2(cos(angle * 3.0), sin(angle * 3.0)) * 3.5 + mod(pt, 1000.0) * 0.03);
+            float dirField = clamp(dirNoise + (dirDetail - 0.5) * 0.33, 0.0, 1.0);
             // Breathing: a STRAINED heartbeat now, not a sharp free one.
             // The previous version (two quick Gaussian "lub-dub" spikes)
             // read as a clean, unencumbered beat — snappy attack, snappy
