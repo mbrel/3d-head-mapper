@@ -1876,7 +1876,7 @@ function PainPatchMesh({
             // any single-cell noise artifact rather than isolating it.
             // PERF (no visual change): everything from here to the end of
             // this block was previously evaluated for EVERY variant and then
-            // multiplied out by `uCurrent` (0 for Diffusion/Breathing/Swell).
+            // multiplied out by uCurrent (0 for Diffusion/Breathing/Swell).
             // It is by far the most expensive code in the shader (5 blurred
             // fogHeight samples x 9 taps x ~9 valueNoise each). uCurrent is a
             // uniform, so this branch is coherent across the whole draw call.
