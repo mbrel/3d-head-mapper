@@ -1701,8 +1701,29 @@ function PainPatchMesh({
             // rather than a neutral pulse.
             // TEMP FOR DEMO RECORDING — cycle sped up 3x (0.35 -> 1.05).
             // REVERT to 0.35 after recording.
+            // The sine's own rise and fall were still symmetric in time: the
+            // single pow(0.45) made the curve linger near its peak, but the
+            // swell and the recede took exactly as long as each other, which
+            // is not what "straining, then giving way" looks like. Now the
+            // exponent differs per half-cycle — 0.45 while rising (sustained
+            // press, slow build) and 0.75 while falling (quicker release).
+            // cos() is the sine's derivative, so its sign is exactly the
+            // rising/falling test, and both halves agree at the turning
+            // points (growT is 0 or 1 there, where every exponent gives the
+            // same value), so there is no discontinuity at the seam.
             float growT = 0.5 + 0.5 * sin(pt * 1.05);
-            float growthT = pow(growT, 0.45);
+            float growRising = step(0.0, cos(pt * 1.05));
+            float growthT = mix(pow(growT, 0.75), pow(growT, 0.45), growRising);
+            // Edge lag: the boundary doesn't reach its new position instantly
+            // — parts of it trail behind, the way a viscous surface does.
+            // Same curve sampled ~0.18s in the past; how much of it each
+            // point of the boundary uses is modulated by dirField below, so
+            // the lag is UNEVEN around the perimeter (one lobe still pushing
+            // out while a neighbouring one has already started to give) —
+            // a uniform lag would just be a phase shift and invisible.
+            float growTLag = 0.5 + 0.5 * sin((pt - 0.18) * 1.05);
+            float growRisingLag = step(0.0, cos((pt - 0.18) * 1.05));
+            float growthTLag = mix(pow(growTLag, 0.75), pow(growTLag, 0.45), growRisingLag);
             // Non-uniform (was a uniform isotropic zoom — read as a balloon
             // inflating, not a morph). Sampling noise over the ANGLE around
             // the centroid means different parts of the boundary push out
