@@ -1776,11 +1776,41 @@ function PainPatchMesh({
             float mask0 = texture2D(uMask, grownUv).a;
             float norm0 = clamp(mask0 / 0.30, 0.0, 1.0);
             float edgeZone = 1.0 - norm0;
-            vec2 frayNoise = vec2(
-              fogHeightRaw(vUv * 6.0 + vec2(37.1, 5.3), pt) - 0.5,
-              fogHeightRaw(vUv * 6.0 + vec2(9.7, 71.4), pt) - 0.5
-            );
+
+            // PERF (no visual change): the decal mesh is deliberately much
+            // larger than the visible contour (oversized projector box), so
+            // most of its pixels are fully transparent — yet without this
+            // they still ran the entire fog noise chain (~400 valueNoise
+            // evaluations per pixel) before being multiplied out by a zero
+            // mask. Conservative dilated coverage test: fraySample can only
+            // displace the lookup by at most 0.22 * 0.5 = 0.11 per axis, so
+            // a 3x3 grid of taps at that spacing bounds every UV this pixel
+            // could possibly read. If the mask is empty across all of them,
+            // no shader path below can produce visible output.
+            float coverage = 0.0;
+            for (int cx = -1; cx <= 1; cx++) {
+              for (int cy = -1; cy <= 1; cy++) {
+                coverage = max(
+                  coverage,
+                  texture2D(uMask, grownUv + vec2(float(cx), float(cy)) * 0.11).a
+                );
+              }
+            }
+            if (coverage <= 0.0) discard;
+
+            // Gated on uCurrent (a uniform, so the branch is coherent across
+            // every pixel of the draw call and effectively free): these two
+            // fogHeightRaw calls were previously evaluated for every variant
+            // and then zeroed by the * uCurrent below.
+            vec2 frayNoise = vec2(0.0);
+            if (uCurrent > 0.5) {
+              frayNoise = vec2(
+                fogHeightRaw(vUv * 6.0 + vec2(37.1, 5.3), pt) - 0.5,
+                fogHeightRaw(vUv * 6.0 + vec2(9.7, 71.4), pt) - 0.5
+              );
+            }
             vec2 fraySample = grownUv + frayNoise * 0.22 * uCurrent * edgeZone;
+
 
             // Alpha comes from the mask, which already bakes in Vagalume's
             // real intensity-3/2/1 opacities (0.30 peak).
@@ -1815,6 +1845,11 @@ function PainPatchMesh({
             // surface rather than sitting on top of it in 2D.
             float basePeak = mix(0.30, 0.52, uCurrent);
             float shaped = norm * basePeak;
+            // PERF (no visual change): alpha is shaped * breathe * density
+            // below, so once shaped is zero nothing this pixel computes can
+            // ever be seen — bail out before the fog chain rather than after.
+            if (shaped <= 0.0) discard;
+
             // Reuses the same strained-heartbeat curve as breatheGrowth
             // above (not a separate sin()) so the opacity dip and the
             // scale pulse land on the exact same build-then-release beat —
@@ -1839,7 +1874,17 @@ function PainPatchMesh({
             // Widened (0.01 -> 0.02) for the same reason as blurEps above —
             // sampling the derivative across a slightly larger step dilutes
             // any single-cell noise artifact rather than isolating it.
+            // PERF (no visual change): everything from here to the end of
+            // this block was previously evaluated for EVERY variant and then
+            // multiplied out by uCurrent (0 for Diffusion/Breathing/Swell).
+            // It is by far the most expensive code in the shader (5 blurred
+            // fogHeight samples x 9 taps x ~9 valueNoise each). uCurrent is a
+            // uniform, so this branch is coherent across the whole draw call.
+            float currentDensity = 1.0;
+            vec3 currentColor = uColor;
+            if (uCurrent > 0.5) {
             float fogEps = 0.02;
+
             float h = fogHeight(vUv, pt);
             float hX = fogHeight(vUv + vec2(fogEps, 0.0), pt) - fogHeight(vUv - vec2(fogEps, 0.0), pt);
             float hY = fogHeight(vUv + vec2(0.0, fogEps), pt) - fogHeight(vUv - vec2(0.0, fogEps), pt);
@@ -1903,8 +1948,8 @@ function PainPatchMesh({
             float pocketField = valueNoise(vUv * 1.4 + vec2(3.0, 27.0) + mod(pt, 1000.0) * 0.00015);
             float pocket = mix(0.5, 1.0, smoothstep(0.32, 0.7, pocketField));
             float fogDensity = mix(0.35, 1.0, h) * presence * pocket;
-            float currentDensity = mix(1.0, fogDensity, uCurrent);
-            shaped *= currentDensity;
+            currentDensity = mix(1.0, fogDensity, uCurrent);
+
             // Volume now comes from density (alpha, via currentDensity above)
             // and a hue-preserving highlight mix — NOT a brightness
             // multiplier. Multiplying uColor by a scalar < 1 (the old
@@ -1937,7 +1982,10 @@ function PainPatchMesh({
             // the same "blends into the surface" reason.
             vec3 fogHighlight = mix(fogBaseColor, vec3(1.0), 0.28);
             float fogLitSoft = mix(0.5, fogLit, 0.88);
-            vec3 currentColor = mix(uColor, mix(fogBaseColor, fogHighlight, fogLitSoft), uCurrent);
+            currentColor = mix(uColor, mix(fogBaseColor, fogHighlight, fogLitSoft), uCurrent);
+            }
+            shaped *= currentDensity;
+
             // Drift: internal density only — the boundary growth above is
             // a separate, deliberate effect; this stays on the original
             // vUv (not grownUv) so the two read as independent.
