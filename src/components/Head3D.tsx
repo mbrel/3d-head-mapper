@@ -1908,11 +1908,20 @@ function PainPatchMesh({
             // ever be seen — bail out before the fog chain rather than after.
             if (shaped <= 0.0) discard;
 
-            // Reuses the same strained-heartbeat curve as breatheGrowth
-            // above (not a separate sin()) so the opacity dip and the
-            // scale pulse land on the exact same build-then-release beat —
-            // one coherent heartbeat, not two independently-timed pulses.
-            float breathe = 1.0 - uPulse * 0.45 * heartbeat;
+            // Same strained-heartbeat curve as breatheGrowth above (not a
+            // separate sin(), so it is still ONE beat) — but sampled slightly
+            // in the past, so the tonal change trails the expansion instead
+            // of landing on the same frame. See heartbeatLag above.
+            //
+            // Rim weighting: dimming the whole region by the same factor made
+            // the beat read as the layer blinking. Weighting the dip by
+            // distance from the core (norm is 1 at the dense centre, 0 at the
+            // rim) lets the centre hold nearly steady while the outer falloff
+            // does most of the moving — pressure radiating outward, which is
+            // also what keeps "is this region selected?" unambiguous through
+            // the whole cycle.
+            float rimWeight = mix(1.35, 0.45, norm);
+            float breathe = clamp(1.0 - uPulse * 0.45 * heartbeatLag * rimWeight, 0.0, 1.0);
             // Current: volumetric fog now, not liquid — replaces that
             // entirely (this variant keeps getting redesigned, which is
             // fine; its whole job is exploring options). "3D within the
