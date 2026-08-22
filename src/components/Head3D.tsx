@@ -1606,21 +1606,26 @@ function PainPatchMesh({
             vec2 farOff = wind * (wt * 0.06) + windPerp * (wt * 0.012);
             vec2 midOff = wind * (wt * 0.05) + windPerp * (wt * -0.014);
             vec2 nearOff = wind * (wt * 0.085) + windPerp * (wt * 0.02);
-            // "billow" transform: 1 - |2n-1| turns smooth value noise into
-            // rounded, bulging masses with creased valleys between them —
-            // the cumulus-puff read from the reference, instead of soft
-            // blurry blotches.
-            float far = 1.0 - abs(2.0 * valueNoise(wuv * 1.9 + farOff) - 1.0);
-            float mid = 1.0 - abs(2.0 * valueNoise(wuv * 4.6 + midOff) - 1.0);
-            float near = 1.0 - abs(2.0 * valueNoise(wuv * 10.0 + nearOff) - 1.0);
-            float wisp = 1.0 - abs(2.0 * valueNoise(wuv * 20.0 + nearOff * 1.4) - 1.0);
+            // billow() = the same 1 - |2n-1| bulge shape, but with its tip
+            // rounded (sqrt(x*x + e)) so the valleys between masses are
+            // creases rather than knife edges — the hard version's crease
+            // was reading as angular faceting once lit.
+            // Each octave also samples a rotated copy of the field (its
+            // drift offset rotated with it, so the wind still blows one way
+            // in screen space) — that removes the shared axis alignment
+            // that made the stacked octaves look rectangular.
+            float far  = billow(valueNoise(rot2(wuv, 0.00) * 1.9  + rot2(farOff,  0.00)));
+            float mid  = billow(valueNoise(rot2(wuv, 1.05) * 4.6  + rot2(midOff,  1.05)));
+            float near = billow(valueNoise(rot2(wuv, 2.30) * 10.0 + rot2(nearOff, 2.30)));
+            float wisp = billow(valueNoise(rot2(wuv, 3.90) * 20.0 + rot2(nearOff * 1.4, 3.90)));
             // Overlapping density: the coarse billows are combined with a
-            // soft max (not a plain average) so masses stack in front of
-            // one another and keep their rounded silhouettes where they
-            // overlap, instead of averaging into one flat wash.
-            float base = max(far, mid * 0.92);
+            // SMOOTH max so masses stack in front of one another and keep
+            // their rounded silhouettes where they overlap, without the
+            // straight seam a hard max() leaves along the crossover.
+            float base = smax(far, mid * 0.92, 0.18);
             base = mix((far + mid) * 0.5, base, 0.65);
             return clamp(base * 0.78 + near * 0.15 + wisp * 0.07, 0.0, 1.0);
+
 
           }
           // Cheap 4-tap blur on top of the raw field — real fog billows
