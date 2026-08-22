@@ -1542,6 +1542,110 @@ function PainPatchMesh({
             return v;
           }
 
+          // ---- Fog only: genuine 3D field --------------------------------
+          // The 2D hash/valueNoise/fbm above are left exactly as they were
+          // (Diffusion, Breathing, Swell, the fray noise and the outline
+          // math all still read them). Everything below is used ONLY inside
+          // the uCurrent raymarch.
+          float hash3(vec3 p) {
+            vec3 p3 = fract(p * 0.1031);
+            p3 += dot(p3, p3.zyx + 31.32);
+            return fract((p3.x + p3.y) * p3.z);
+          }
+          float valueNoise3(vec3 p) {
+            vec3 i = floor(p);
+            vec3 f = fract(p);
+            vec3 u = f * f * (3.0 - 2.0 * f);
+            float n000 = hash3(i + vec3(0.0, 0.0, 0.0));
+            float n100 = hash3(i + vec3(1.0, 0.0, 0.0));
+            float n010 = hash3(i + vec3(0.0, 1.0, 0.0));
+            float n110 = hash3(i + vec3(1.0, 1.0, 0.0));
+            float n001 = hash3(i + vec3(0.0, 0.0, 1.0));
+            float n101 = hash3(i + vec3(1.0, 0.0, 1.0));
+            float n011 = hash3(i + vec3(0.0, 1.0, 1.0));
+            float n111 = hash3(i + vec3(1.0, 1.0, 1.0));
+            return mix(
+              mix(mix(n000, n100, u.x), mix(n010, n110, u.x), u.y),
+              mix(mix(n001, n101, u.x), mix(n011, n111, u.x), u.y),
+              u.z
+            );
+          }
+
+          // A small piece of soft cloud, defined as a continuous function of
+          // X, Y AND Z inside the slab — not a 2D texture offset per depth
+          // slice. Two things make it read as a living cloud rather than a
+          // moving pattern:
+          //
+          //   1. The dominant term is LOW frequency (1.5) at more than half
+          //      the total weight, so the volume is built from a few large
+          //      rounded masses; mid/fine octaves only break up the
+          //      gradients. Fine detail stays at a small weight on purpose —
+          //      grain and turbulence are explicitly not wanted.
+          //   2. Motion comes almost entirely from an animated 3D DOMAIN
+          //      WARP: two low-frequency 3D noise lookups displace the
+          //      sampling point before the octaves read it, each evolving
+          //      along its own slow time axis. That makes masses expand,
+          //      contract, merge and separate in place. The residual
+          //      translation is deliberately tiny (0.012/0.009) — enough for
+          //      a sense of drift, far too slow to read as a texture
+          //      scrolling past.
+          //
+          // Time is fed in as a coordinate on the noise's own axes rather
+          // than as a scalar multiplier, which is what makes the structure
+          // reform instead of slide. mod() keeps the hash input bounded for
+          // an indefinitely open page (same reason as fogHeightRaw).
+          float fogDensity3D(vec3 p, float t, out vec3 qOut) {
+            float wt = mod(t, 1000.0);
+
+            // Animated low-frequency 3D warp — the source of the internal
+            // deformation. Amplitude is high relative to the base frequency
+            // so the SHAPE of each mass changes over time, not its position.
+            vec3 w1 = vec3(
+              valueNoise3(p * 2.0 + vec3(11.3, 2.7, 5.1) + vec3(0.0, 0.0, wt * 0.048)),
+              valueNoise3(p * 2.0 + vec3(4.1, 17.9, 23.4) + vec3(0.0, wt * 0.042, 0.0)),
+              valueNoise3(p * 2.0 + vec3(29.7, 8.2, 41.6) + vec3(wt * 0.036, 0.0, 0.0))
+            ) - 0.5;
+            vec3 w2 = vec3(
+              valueNoise3(p * 4.4 + w1 * 1.4 + vec3(61.2, 3.9, 12.8) + vec3(0.0, wt * 0.066, 0.0)),
+              valueNoise3(p * 4.4 + w1 * 1.4 + vec3(7.6, 44.5, 31.1) + vec3(wt * 0.058, 0.0, 0.0)),
+              valueNoise3(p * 4.4 + w1 * 1.4 + vec3(19.4, 27.3, 55.9) + vec3(0.0, 0.0, wt * 0.053))
+            ) - 0.5;
+            vec3 q = p + w1 * 0.60 + w2 * 0.22;
+
+            // Residual drift — a hint of movement through the volume, an
+            // order of magnitude slower than the warp above.
+            q += vec3(wt * 0.012, wt * 0.009, wt * -0.006);
+            qOut = q;
+
+            // Frequencies are set so that a handful of large masses fit
+            // inside a typical region's footprint (which occupies only part
+            // of the 0-1 decal UV space) — one mass per region would read as
+            // a wash, many would read as texture.
+            float big  = valueNoise3(q * 2.9);
+            float mid  = valueNoise3(q * 6.4 + vec3(13.0, 5.0, 21.0));
+            float fine = valueNoise3(q * 13.5 + vec3(2.0, 37.0, 9.0));
+            float wisp = valueNoise3(q * 27.0 + vec3(45.0, 11.0, 3.0));
+            float v = big * 0.56 + mid * 0.26 + fine * 0.12 + wisp * 0.06;
+
+
+            // Soft remap rather than a hard contrast stretch: broad
+            // transitions between dense masses and sparse pockets, no
+            // clipped edges anywhere.
+            return smoothstep(0.34, 0.74, v);
+          }
+
+          // Relief for the fake lighting, taken from the DOMINANT low
+          // frequency of the already-warped coordinate (qOut above). Reusing
+          // q means the expensive warp isn't recomputed per gradient tap —
+          // two extra cheap lookups instead of two more full field
+          // evaluations, which is what keeps 16 march steps affordable.
+          float fogRelief(vec3 q) {
+            return valueNoise3(q * 2.9) * 0.7 + valueNoise3(q * 6.4 + vec3(13.0, 5.0, 21.0)) * 0.3;
+          }
+
+
+
+
           // Current's volumetric fog: three layers at different scale/speed/
           // weight, like fog banks at different distances — moving at
           // different relative rates is what actually reads as depth/
@@ -1687,46 +1791,56 @@ function PainPatchMesh({
 
           // ---- Fog's volumetric slice ------------------------------------
           // One depth-slice of the Fog volume, evaluated at a parallax-
-          // offset UV inside the SAME organic region. This is deliberately
-          // the exact math the flat Fog path used (mask + boundary fraying,
-          // 4-tap-blurred layered noise, bump-lit fake relief, anatomy/
-          // pocket density, blue/white tint) — nothing about the visual
-          // language changes here. The only addition is zOff, a small
-          // per-slice offset into the noise domain so slices are genuinely
-          // different cross-sections of a 3D field rather than the same 2D
-          // texture stretched along the depth axis.
-          float fogSlice(vec2 uv, float t, float zOff, out vec3 sliceColor) {
-            vec2 nOff = vec2(zOff * 3.7, zOff * -2.9);
+          // offset UV inside the SAME organic region. The mask + boundary
+          // fraying, the bump-lit fake relief, the density/pocket shaping
+          // and the blue/white tint are all the same visual language as
+          // before — what changed is the field underneath: the density now
+          // comes from fogDensity3D(vec3(uv, z), t), a continuous function
+          // of X, Y AND Z, instead of one 2D field translated per slice.
+          // Different depths are genuinely different cross-sections of one
+          // cloud, so structure varies through the volume.
+          float fogSlice(vec2 uv, float z, float t, out vec3 sliceColor) {
+            // Depth is scaled so features along the normal axis are of a
+            // comparable size to the lateral ones — without this the slab's
+            // real (very shallow) thickness would make the volume read as a
+            // stack of near-identical sheets.
+            float zc = z * 0.22;
 
             // Mask + boundary fraying — authoritative region footprint.
             // Sampled per slice at the parallax-offset UV, so the volume
-            // never spreads laterally past the anatomical region.
+            // never spreads laterally past the anatomical region. The fray
+            // noise now also varies with depth (and is a plain 3D lookup
+            // rather than two full fogHeightRaw evaluations, which at 16
+            // steps would have been the dominant cost).
             float mask0 = texture2D(uMask, uv).a;
             float norm0 = clamp(mask0 / 0.30, 0.0, 1.0);
             float edgeZone = 1.0 - norm0;
+            float ft = mod(t, 1000.0) * 0.02;
             vec2 frayNoise = vec2(
-              fogHeightRaw(uv * 6.0 + vec2(37.1, 5.3) + nOff, t) - 0.5,
-              fogHeightRaw(uv * 6.0 + vec2(9.7, 71.4) + nOff, t) - 0.5
+              valueNoise3(vec3(uv * 6.0, zc * 4.0) + vec3(37.1, 5.3, ft)) - 0.5,
+              valueNoise3(vec3(uv * 6.0, zc * 4.0) + vec3(9.7, 71.4, ft)) - 0.5
             );
             vec2 fraySample = uv + frayNoise * 0.22 * edgeZone;
             float mask = texture2D(uMask, fraySample).a;
             float norm = pow(clamp(mask / 0.30, 0.0, 1.0), 2.3);
 
-            // Height field -> fake relief lighting (unchanged character).
-            float fogEps = 0.02;
-            vec2 suv = uv + nOff;
-            float h = fogHeight(suv, t);
-            float hX = fogHeight(suv + vec2(fogEps, 0.0), t) - fogHeight(suv - vec2(fogEps, 0.0), t);
-            float hY = fogHeight(suv + vec2(0.0, fogEps), t) - fogHeight(suv - vec2(0.0, fogEps), t);
+            // 3D density + relief lighting from its own gradient. The
+            // gradient reuses the warped coordinate q (see fogRelief) so the
+            // expensive domain warp is evaluated once per sample.
+            vec3 q;
+            float h = fogDensity3D(vec3(uv, zc), t, q);
+            float e = 0.06;
+            float hX = fogRelief(q + vec3(e, 0.0, 0.0)) - fogRelief(q - vec3(e, 0.0, 0.0));
+            float hY = fogRelief(q + vec3(0.0, e, 0.0)) - fogRelief(q - vec3(0.0, e, 0.0));
             vec3 fogNormal = normalize(vec3(-hX, -hY, 0.22));
             vec3 fogLightDir = normalize(vec3(0.55, 0.5, 0.45));
             float fogLit = clamp(dot(fogNormal, fogLightDir), 0.0, 1.0);
 
-            float anatomyField = valueNoise(uv * 2.2 + vec2(41.0, 8.0) + nOff + mod(t, 1000.0) * 0.0002);
-            float presence = mix(0.82, 1.08, anatomyField);
-            float pocketField = valueNoise(uv * 1.4 + vec2(3.0, 27.0) + nOff + mod(t, 1000.0) * 0.00015);
-            float pocket = mix(0.5, 1.0, smoothstep(0.32, 0.7, pocketField));
-            float fogDensity = mix(0.35, 1.0, h) * presence * pocket;
+            // Broad dense/sparse variation across the region, also depth-
+            // aware, so the volume has overlapping density regions rather
+            // than one uniform wash.
+            float pocket = mix(0.55, 1.0, smoothstep(0.30, 0.72, valueNoise3(q * 0.9 + vec3(3.0, 27.0, 11.0))));
+            float fogDensity = mix(0.06, 1.0, h) * pocket;
 
             vec3 fogBaseColor = mix(uColor, vec3(1.0), 0.12);
             vec3 fogHighlight = mix(fogBaseColor, vec3(1.0), 0.28);
@@ -1734,6 +1848,7 @@ function PainPatchMesh({
             sliceColor = mix(fogBaseColor, fogHighlight, fogLitSoft);
             return norm * 0.52 * fogDensity;
           }
+
 
 
 
@@ -2107,7 +2222,10 @@ function PainPatchMesh({
             float uPerLen = dot(Vw, Tw) / max(dot(Tw, Tw), 1e-12);
             float vPerLen = dot(Vw, Bw) / max(dot(Bw, Bw), 1e-12);
 
-            const int FOG_STEPS = 8;
+            // 16 steps (was 8): the lowest count that resolves the new
+            // low-frequency 3D masses without banding. Fog only — nothing
+            // else in this file marches.
+            const int FOG_STEPS = 16;
             float accA = 0.0;
             vec3 accC = vec3(0.0);
             for (int i = 0; i < FOG_STEPS; i++) {
@@ -2123,12 +2241,13 @@ function PainPatchMesh({
               float env = sin(3.14159265 * z);
               env *= env;
               vec3 sc;
-              float sa = fogSlice(uvS, pt, z * 1.7, sc) * env;
+              float sa = fogSlice(uvS, z, pt, sc) * env;
               // Front-to-back over-compositing. The 2.6/steps factor keeps
               // the accumulated opacity in the same subtle range the flat
               // version peaked at, rather than getting denser just because
               // there are more samples.
               sa = clamp(sa * 2.6 / float(FOG_STEPS), 0.0, 1.0);
+
               accC += (1.0 - accA) * sa * sc;
               accA += (1.0 - accA) * sa;
             }
