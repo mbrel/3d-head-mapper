@@ -1656,6 +1656,25 @@ function PainPatchMesh({
             // what turns it into readable cloud pockets and thin gaps.
             return clamp((v - 0.5) * 1.6 + 0.5, 0.0, 1.0);
           }
+          // Breathing's strained-heartbeat curve, factored out of main() so
+          // it can be sampled at more than one instant. Same curve as before
+          // (slow pow(t,3.2) build over the first 70% of a 2.8s cycle, then a
+          // quicker pow(1-t,1.4) release) — it just lives here now, because
+          // the opacity dip is no longer allowed to peak on the same frame as
+          // the scale swell (see breatheLag in main).
+          float heartbeatAt(float t) {
+            float pulsePeriod = 2.8;
+            float pulseT = mod(t, pulsePeriod) / pulsePeriod;
+            float buildFrac = 0.7;
+            if (pulseT < buildFrac) {
+              float t1 = pulseT / buildFrac;
+              return pow(t1, 3.2);
+            }
+            float t2 = (pulseT - buildFrac) / (1.0 - buildFrac);
+            return pow(1.0 - t2, 1.4);
+          }
+
+
 
           void main() {
             // Phased time — every animation below reads this instead of
