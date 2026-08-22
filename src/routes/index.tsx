@@ -79,6 +79,12 @@ function Index() {
               ? "Drag to rotate. Tap a region on the front, sides or back of the head to select or deselect."
               : "Drag to rotate."}
           </p>
+          <a
+            href="https://martinaperez.com/notes/representing-pain"
+            className="mt-1 inline-block text-xs text-muted-foreground underline decoration-muted-foreground/40 underline-offset-2 hover:text-foreground transition-colors"
+          >
+            Read how this was built →
+          </a>
         </header>
 
         {/* Pain Representation Lab tabs — same underlying head + selection,
