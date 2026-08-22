@@ -1948,8 +1948,8 @@ function PainPatchMesh({
             float pocketField = valueNoise(vUv * 1.4 + vec2(3.0, 27.0) + mod(pt, 1000.0) * 0.00015);
             float pocket = mix(0.5, 1.0, smoothstep(0.32, 0.7, pocketField));
             float fogDensity = mix(0.35, 1.0, h) * presence * pocket;
-            float currentDensity = mix(1.0, fogDensity, uCurrent);
-            shaped *= currentDensity;
+            currentDensity = mix(1.0, fogDensity, uCurrent);
+
             // Volume now comes from density (alpha, via currentDensity above)
             // and a hue-preserving highlight mix — NOT a brightness
             // multiplier. Multiplying uColor by a scalar < 1 (the old
