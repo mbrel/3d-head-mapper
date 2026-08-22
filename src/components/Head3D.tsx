@@ -1801,7 +1801,7 @@ function PainPatchMesh({
             // Gated on uCurrent (a uniform, so the branch is coherent across
             // every pixel of the draw call and effectively free): these two
             // fogHeightRaw calls were previously evaluated for every variant
-            // and then zeroed by the `* uCurrent` below.
+            // and then zeroed by the * uCurrent below.
             vec2 frayNoise = vec2(0.0);
             if (uCurrent > 0.5) {
               frayNoise = vec2(
