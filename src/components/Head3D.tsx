@@ -2095,21 +2095,42 @@ function PainPatchMesh({
               valueNoise(vUv * 0.6 + vec2(warpTime * 0.012, warpTime * -0.009)),
               valueNoise(vUv * 0.6 + vec2(warpTime * -0.010 + 5.2, warpTime * 0.011 + 1.7))
             );
+            // Flow coupled to the boundary. Until now the internal field and
+            // the boundary growth were completely independent, which is why
+            // the result read as "a shape being scaled while a texture moves
+            // inside it" rather than one mass: real viscous material pushes
+            // its own interior outward as it swells and lets it settle back
+            // as it recedes. Biasing the sampling coordinate along toCenter
+            // by the current swell amount does exactly that, and since it is
+            // driven by swellGrowth it is inherently zero for every other
+            // variant.
+            vec2 flowBias = toCenter * swellGrowth * 0.55;
             vec2 warpedUv = vUv * 1.2 + (warpField - 0.5) * 0.7
-              + vec2(driftTime * 0.012, -driftTime * 0.010);
+              + vec2(driftTime * 0.012, -driftTime * 0.010) - flowBias;
             float cloud = valueNoise(warpedUv);
-            // Floor raised (0.2 -> 0.82) — the fog was modulating overall
-            // peak alpha enough that a region's apparent intensity (and,
-            // combined with each region's independent uPhase, how it
-            // compared to other selected regions at any given moment)
-            // wasn't reliable. This must stay legible for two reasons: it
-            // needs to be clear which regions are selected (especially in
-            // Aggregation, a comparison view), and once this connects to
-            // Vagalume's real --intensity-1..5 tokens, that mapping has to
-            // hold steady — not something the fog quietly overrides. The
-            // fog still shifts texture (which parts read a touch denser or
-            // softer), just never enough to dim the region as a whole.
-            float density = mix(1.0, mix(0.82, 1.0, cloud), uDrift);
+            // Redistribute CONTRAST, not level. The 0.82 alpha floor below
+            // stays exactly where it is (it is what keeps a region's apparent
+            // intensity reliable — see the note there), so instead of letting
+            // the cloud field scale alpha, it modulates the falloff exponent:
+            // denser patches fall off more slowly and read thicker, thinner
+            // patches fall off harder. norm is 1 at the true core, and 1 to
+            // any power is 1, so the dense centre is mathematically untouched
+            // — only the shape of the outer gradient redistributes.
+            float swellExp = mix(1.0, mix(1.26, 0.80, cloud), uDrift);
+            shaped = basePeak * pow(norm, swellExp);
+            // Breathing: one very large, very slow gradient so the region is
+            // not a flat tint. High floor (0.90) and a very low rate — enough
+            // to give the fill some internal variation without introducing
+            // motion that competes with the beat.
+            float breatheField = valueNoise(vUv * 0.9 + vec2(11.3, 4.7) + mod(pt, 1000.0) * 0.004);
+            float breatheGrain = mix(1.0, mix(0.90, 1.0, breatheField), uPulse);
+...
+            float density = mix(1.0, mix(0.82, 1.0, cloud), uDrift) * breatheGrain;
+            // Micro warmth at the crest of the beat: a few percent lift
+            // toward the highlight at the peak, so the pulse reads as light
+            // arriving from beneath the surface rather than as an alpha
+            // change. Deliberately tiny — the hue must not visibly shift.
+            currentColor = mix(currentColor, mix(currentColor, vec3(1.0), 0.06), uPulse * heartbeat);
             float alpha = shaped * breathe * density;
             gl_FragColor = vec4(currentColor, alpha);
           }
