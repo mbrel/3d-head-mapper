@@ -1448,15 +1448,49 @@ function PainPatchMesh({
             p3 += dot(p3, p3.yzx + 33.33);
             return fract((p3.x + p3.y) * p3.z);
           }
+          // Quintic fade (was cubic smoothstep). Cubic is only C1: its second
+          // derivative jumps at every cell boundary. That's invisible in the
+          // raw field but this noise is ALSO differentiated to build the
+          // fog's bump normal, and differentiating a C1 field exposes those
+          // boundaries directly — which is what read as hard internal
+          // creases / angular facets. Quintic is C2, so the lit surface is
+          // continuous across cells and the same billows now look rounded.
           float valueNoise(vec2 p) {
             vec2 i = floor(p);
             vec2 f = fract(p);
-            vec2 u = f * f * (3.0 - 2.0 * f);
+            vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
             float a = hash(i);
             float b = hash(i + vec2(1.0, 0.0));
             float c = hash(i + vec2(0.0, 1.0));
             float d = hash(i + vec2(1.0, 1.0));
             return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+          }
+          // Every octave of value noise lives on the SAME axis-aligned grid,
+          // so its features stack up along x/y and the sum reads rectangular.
+          // Rotating each octave by an irrational-ish angle decorrelates the
+          // grids so no axis survives the sum — the single biggest reason the
+          // cloud looked "geometric".
+          vec2 rot2(vec2 p, float a) {
+            float s = sin(a);
+            float c = cos(a);
+            return vec2(c * p.x - s * p.y, s * p.x + c * p.y);
+          }
+          // Smooth (polynomial) max — a hard max() creases exactly where the
+          // two fields cross, which showed up as straight-ish internal seams
+          // between billows. This blends the crossover over a soft band so
+          // masses still stack and keep rounded silhouettes, without a hard
+          // transition line.
+          float smax(float a, float b, float k) {
+            float h = clamp(0.5 + 0.5 * (a - b) / k, 0.0, 1.0);
+            return mix(b, a, h) + k * h * (1.0 - h);
+          }
+          // Softened billow transform. 1 - |2n-1| has an infinitely sharp
+          // crease at n = 0.5 (|x| is not differentiable at 0), and that
+          // crease is what became visible angular ridges once the field was
+          // lit. sqrt(x*x + e) is the same shape with the tip rounded off.
+          float billow(float n) {
+            float x = 2.0 * n - 1.0;
+            return 1.0 - sqrt(x * x + 0.02);
           }
           float fbm(vec2 p) {
             float v = 0.0;
@@ -1468,6 +1502,7 @@ function PainPatchMesh({
             }
             return v;
           }
+
 
           // Current's volumetric fog: three layers at different scale/speed/
           // weight, like fog banks at different distances — moving at
@@ -1523,14 +1558,16 @@ function PainPatchMesh({
             // explicit goal now, closer to mist drifting than any kind of
             // visible scroll. (Swell's own demo speed-up is untouched —
             // this file only touches Fog per this request.)
-            //
-            // Different sub-areas of the SAME region now evolve somewhat
-            // independently instead of moving as one coherent mass — a
-            // coarse per-cell hash offsets each grid cell's own phase
-            // within the domain warp below, so neighboring patches drift
-            // slightly out of step with each other rather than in lockstep.
-            float cellPhase = hash(floor(uv * 2.0)) * 37.0;
+            // Different sub-areas of the SAME region still evolve somewhat
+            // independently, but the phase offset is now a CONTINUOUS very
+            // low-frequency noise field instead of hash(floor(uv * 2.0)).
+            // The old per-cell version was the single most visible artifact:
+            // it stepped time discontinuously across a 0.5-UV grid, so the
+            // fog was literally cut into rectangular blocks whose densities
+            // jumped against each other. Same desynchronisation, no seams.
+            float cellPhase = valueNoise(rot2(uv, 0.7) * 1.3 + vec2(63.1, 12.9)) * 37.0;
             float warpT = wt + cellPhase;
+
 
             // Domain warp: a coarse, very slow, independent noise field
             // perturbs the SAMPLING COORDINATE before the detail layers
@@ -1547,16 +1584,21 @@ function PainPatchMesh({
             // both evolving in place rather than translating. This is what
             // makes billows roll over each other, split and re-merge —
             // "the cloud reforms" instead of "a texture scrolls".
+            // Each warp component reads a DIFFERENTLY ROTATED copy of the
+            // coordinate field, so the warp itself no longer pushes along
+            // the noise grid's own axes (which was reinforcing the
+            // rectangular read instead of breaking it up).
             vec2 warpField = vec2(
-              valueNoise(uv * 1.1 + vec2(11.3, 2.7) + warpT * 0.030),
-              valueNoise(uv * 1.1 + vec2(4.1, 17.9) + warpT * 0.026)
+              valueNoise(rot2(uv, 0.35) * 1.1 + vec2(11.3, 2.7) + warpT * 0.030),
+              valueNoise(rot2(uv, 2.10) * 1.1 + vec2(4.1, 17.9) + warpT * 0.026)
             ) - 0.5;
             vec2 wuv = uv + warpField * 0.75;
             vec2 warp2 = vec2(
-              valueNoise(wuv * 3.1 + vec2(23.7, 6.4) + warpT * 0.055),
-              valueNoise(wuv * 3.1 + vec2(1.9, 44.2) - warpT * 0.048)
+              valueNoise(rot2(wuv, 1.25) * 3.1 + vec2(23.7, 6.4) + warpT * 0.055),
+              valueNoise(rot2(wuv, 3.40) * 3.1 + vec2(1.9, 44.2) - warpT * 0.048)
             ) - 0.5;
             wuv += warp2 * 0.28;
+
 
             // Translation slowed way down (was 0.33/0.27/0.45) — the motion
             // budget moved into the warps above, so the cloud evolves in
@@ -1564,41 +1606,50 @@ function PainPatchMesh({
             vec2 farOff = wind * (wt * 0.06) + windPerp * (wt * 0.012);
             vec2 midOff = wind * (wt * 0.05) + windPerp * (wt * -0.014);
             vec2 nearOff = wind * (wt * 0.085) + windPerp * (wt * 0.02);
-            // "billow" transform: 1 - |2n-1| turns smooth value noise into
-            // rounded, bulging masses with creased valleys between them —
-            // the cumulus-puff read from the reference, instead of soft
-            // blurry blotches.
-            float far = 1.0 - abs(2.0 * valueNoise(wuv * 1.9 + farOff) - 1.0);
-            float mid = 1.0 - abs(2.0 * valueNoise(wuv * 4.6 + midOff) - 1.0);
-            float near = 1.0 - abs(2.0 * valueNoise(wuv * 10.0 + nearOff) - 1.0);
-            float wisp = 1.0 - abs(2.0 * valueNoise(wuv * 20.0 + nearOff * 1.4) - 1.0);
+            // billow() = the same 1 - |2n-1| bulge shape, but with its tip
+            // rounded (sqrt(x*x + e)) so the valleys between masses are
+            // creases rather than knife edges — the hard version's crease
+            // was reading as angular faceting once lit.
+            // Each octave also samples a rotated copy of the field (its
+            // drift offset rotated with it, so the wind still blows one way
+            // in screen space) — that removes the shared axis alignment
+            // that made the stacked octaves look rectangular.
+            float far  = billow(valueNoise(rot2(wuv, 0.00) * 1.9  + rot2(farOff,  0.00)));
+            float mid  = billow(valueNoise(rot2(wuv, 1.05) * 4.6  + rot2(midOff,  1.05)));
+            float near = billow(valueNoise(rot2(wuv, 2.30) * 10.0 + rot2(nearOff, 2.30)));
+            float wisp = billow(valueNoise(rot2(wuv, 3.90) * 20.0 + rot2(nearOff * 1.4, 3.90)));
             // Overlapping density: the coarse billows are combined with a
-            // soft max (not a plain average) so masses stack in front of
-            // one another and keep their rounded silhouettes where they
-            // overlap, instead of averaging into one flat wash.
-            float base = max(far, mid * 0.92);
+            // SMOOTH max so masses stack in front of one another and keep
+            // their rounded silhouettes where they overlap, without the
+            // straight seam a hard max() leaves along the crossover.
+            float base = smax(far, mid * 0.92, 0.18);
             base = mix((far + mid) * 0.5, base, 0.65);
             return clamp(base * 0.78 + near * 0.15 + wisp * 0.07, 0.0, 1.0);
 
+
           }
-          // Cheap 4-tap blur on top of the raw field — real fog billows
-          // (soft, continuous) rather than reading as a height-map's
-          // blotchy contour lines, which is what the raw field alone looked
-          // like once its contrast was widened to actually be visible.
+          // Isotropic 8-tap blur on top of the raw field. The previous 4-tap
+          // cross only averaged along x and y, which is itself an
+          // axis-aligned filter — it softened horizontal/vertical structure
+          // more than diagonal structure and so subtly *reinforced* the
+          // rectangular look it was meant to remove. Adding the four
+          // diagonals (weighted by 1/sqrt(2) for equal radius) makes the
+          // kernel round, so the field is smoothed the same amount in every
+          // direction. Same amount of blur overall — not more.
           float fogHeight(vec2 uv, float t) {
-            // Widened (0.025 -> 0.045) — dilutes any residual curvature kink
-            // at valueNoise's cell boundaries (see fogEps comment below)
-            // over a larger area before the derivative amplifies it, since
-            // the artifact was still appearing in some regions (e.g. large
-            // ones like the neck, where a cell boundary is more likely to
-            // land squarely inside the visible patch).
             float blurEps = 0.028;
+            float d = blurEps * 0.7071;
             float c = fogHeightRaw(uv, t);
             float n = fogHeightRaw(uv + vec2(0.0, blurEps), t);
             float s = fogHeightRaw(uv - vec2(0.0, blurEps), t);
             float e = fogHeightRaw(uv + vec2(blurEps, 0.0), t);
             float w = fogHeightRaw(uv - vec2(blurEps, 0.0), t);
-            float v = c * 0.4 + (n + s + e + w) * 0.15;
+            float ne = fogHeightRaw(uv + vec2(d, d), t);
+            float nw = fogHeightRaw(uv + vec2(-d, d), t);
+            float se = fogHeightRaw(uv + vec2(d, -d), t);
+            float sw = fogHeightRaw(uv + vec2(-d, -d), t);
+            float v = c * 0.36 + (n + s + e + w) * 0.10 + (ne + nw + se + sw) * 0.06;
+
             // Contrast expansion: layered value noise (plus the blur above)
             // clusters tightly around 0.5, which is exactly why the fog read
             // as one uniform wash. Stretching the field around its mean is
