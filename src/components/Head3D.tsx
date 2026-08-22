@@ -1628,24 +1628,28 @@ function PainPatchMesh({
 
 
           }
-          // Cheap 4-tap blur on top of the raw field — real fog billows
-          // (soft, continuous) rather than reading as a height-map's
-          // blotchy contour lines, which is what the raw field alone looked
-          // like once its contrast was widened to actually be visible.
+          // Isotropic 8-tap blur on top of the raw field. The previous 4-tap
+          // cross only averaged along x and y, which is itself an
+          // axis-aligned filter — it softened horizontal/vertical structure
+          // more than diagonal structure and so subtly *reinforced* the
+          // rectangular look it was meant to remove. Adding the four
+          // diagonals (weighted by 1/sqrt(2) for equal radius) makes the
+          // kernel round, so the field is smoothed the same amount in every
+          // direction. Same amount of blur overall — not more.
           float fogHeight(vec2 uv, float t) {
-            // Widened (0.025 -> 0.045) — dilutes any residual curvature kink
-            // at valueNoise's cell boundaries (see fogEps comment below)
-            // over a larger area before the derivative amplifies it, since
-            // the artifact was still appearing in some regions (e.g. large
-            // ones like the neck, where a cell boundary is more likely to
-            // land squarely inside the visible patch).
             float blurEps = 0.028;
+            float d = blurEps * 0.7071;
             float c = fogHeightRaw(uv, t);
             float n = fogHeightRaw(uv + vec2(0.0, blurEps), t);
             float s = fogHeightRaw(uv - vec2(0.0, blurEps), t);
             float e = fogHeightRaw(uv + vec2(blurEps, 0.0), t);
             float w = fogHeightRaw(uv - vec2(blurEps, 0.0), t);
-            float v = c * 0.4 + (n + s + e + w) * 0.15;
+            float ne = fogHeightRaw(uv + vec2(d, d), t);
+            float nw = fogHeightRaw(uv + vec2(-d, d), t);
+            float se = fogHeightRaw(uv + vec2(d, -d), t);
+            float sw = fogHeightRaw(uv + vec2(-d, -d), t);
+            float v = c * 0.36 + (n + s + e + w) * 0.10 + (ne + nw + se + sw) * 0.06;
+
             // Contrast expansion: layered value noise (plus the blur above)
             // clusters tightly around 0.5, which is exactly why the fog read
             // as one uniform wash. Stretching the field around its mean is
