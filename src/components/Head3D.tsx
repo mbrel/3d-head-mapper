@@ -2116,8 +2116,13 @@ function PainPatchMesh({
             // patches fall off harder. norm is 1 at the true core, and 1 to
             // any power is 1, so the dense centre is mathematically untouched
             // — only the shape of the outer gradient redistributes.
-            float swellExp = mix(1.0, mix(1.26, 0.80, cloud), uDrift);
-            shaped = basePeak * pow(norm, swellExp);
+            // Gated on uDrift (a uniform) so no other variant's `shaped` —
+            // Fog's in particular, which already has currentDensity folded
+            // into it above — is touched at all.
+            if (uDrift > 0.5) {
+              float swellExp = mix(1.0, mix(1.26, 0.80, cloud), uDrift);
+              shaped = basePeak * pow(norm, swellExp);
+            }
             // Breathing: one very large, very slow gradient so the region is
             // not a flat tint. High floor (0.90) and a very low rate — enough
             // to give the fill some internal variation without introducing
