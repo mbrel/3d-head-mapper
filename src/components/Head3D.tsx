@@ -1656,6 +1656,25 @@ function PainPatchMesh({
             // what turns it into readable cloud pockets and thin gaps.
             return clamp((v - 0.5) * 1.6 + 0.5, 0.0, 1.0);
           }
+          // Breathing's strained-heartbeat curve, factored out of main() so
+          // it can be sampled at more than one instant. Same curve as before
+          // (slow pow(t,3.2) build over the first 70% of a 2.8s cycle, then a
+          // quicker pow(1-t,1.4) release) — it just lives here now, because
+          // the opacity dip is no longer allowed to peak on the same frame as
+          // the scale swell (see breatheLag in main).
+          float heartbeatAt(float t) {
+            float pulsePeriod = 2.8;
+            float pulseT = mod(t, pulsePeriod) / pulsePeriod;
+            float buildFrac = 0.7;
+            if (pulseT < buildFrac) {
+              float t1 = pulseT / buildFrac;
+              return pow(t1, 3.2);
+            }
+            float t2 = (pulseT - buildFrac) / (1.0 - buildFrac);
+            return pow(1.0 - t2, 1.4);
+          }
+
+
 
           void main() {
             // Phased time — every animation below reads this instead of
@@ -1682,8 +1701,29 @@ function PainPatchMesh({
             // rather than a neutral pulse.
             // TEMP FOR DEMO RECORDING — cycle sped up 3x (0.35 -> 1.05).
             // REVERT to 0.35 after recording.
+            // The sine's own rise and fall were still symmetric in time: the
+            // single pow(0.45) made the curve linger near its peak, but the
+            // swell and the recede took exactly as long as each other, which
+            // is not what "straining, then giving way" looks like. Now the
+            // exponent differs per half-cycle — 0.45 while rising (sustained
+            // press, slow build) and 0.75 while falling (quicker release).
+            // cos() is the sine's derivative, so its sign is exactly the
+            // rising/falling test, and both halves agree at the turning
+            // points (growT is 0 or 1 there, where every exponent gives the
+            // same value), so there is no discontinuity at the seam.
             float growT = 0.5 + 0.5 * sin(pt * 1.05);
-            float growthT = pow(growT, 0.45);
+            float growRising = step(0.0, cos(pt * 1.05));
+            float growthT = mix(pow(growT, 0.75), pow(growT, 0.45), growRising);
+            // Edge lag: the boundary doesn't reach its new position instantly
+            // — parts of it trail behind, the way a viscous surface does.
+            // Same curve sampled ~0.18s in the past; how much of it each
+            // point of the boundary uses is modulated by dirField below, so
+            // the lag is UNEVEN around the perimeter (one lobe still pushing
+            // out while a neighbouring one has already started to give) —
+            // a uniform lag would just be a phase shift and invisible.
+            float growTLag = 0.5 + 0.5 * sin((pt - 0.18) * 1.05);
+            float growRisingLag = step(0.0, cos((pt - 0.18) * 1.05));
+            float growthTLag = mix(pow(growTLag, 0.75), pow(growTLag, 0.45), growRisingLag);
             // Non-uniform (was a uniform isotropic zoom — read as a balloon
             // inflating, not a morph). Sampling noise over the ANGLE around
             // the centroid means different parts of the boundary push out
@@ -1698,6 +1738,15 @@ function PainPatchMesh({
             // Same unbounded-time hash precision issue as fogHeightRaw
             // (see its comment) — wrap pt before it drives noise sampling.
             float dirNoise = fbm(vec2(cos(angle), sin(angle)) * 2.0 + mod(pt, 1000.0) * 0.02);
+            // Second angular octave (Swell). dirNoise alone is low-frequency
+            // around the perimeter, so the boundary deformed as three or four
+            // broad lobes slowly rotating — smooth, but not straining. A
+            // higher-frequency layer (3x the angular rate, ~a third of the
+            // amplitude, moving slightly faster) adds local pinches and
+            // bulges between those lobes. Kept as a separate variable so
+            // Breathing can still use the smooth dirNoise on its own.
+            float dirDetail = fbm(vec2(cos(angle * 3.0), sin(angle * 3.0)) * 3.5 + mod(pt, 1000.0) * 0.03);
+            float dirField = clamp(dirNoise + (dirDetail - 0.5) * 0.33, 0.0, 1.0);
             // Breathing: a STRAINED heartbeat now, not a sharp free one.
             // The previous version (two quick Gaussian "lub-dub" spikes)
             // read as a clean, unencumbered beat — snappy attack, snappy
@@ -1714,18 +1763,22 @@ function PainPatchMesh({
             // breaks through, the release itself is NOT resisted, it's the
             // buildup that was). Period also slowed substantially
             // (1.4s -> 2.8s) — labored and slow, not a lively pulse.
-            float pulsePeriod = 2.8;
-            float pulseT = mod(pt, pulsePeriod) / pulsePeriod;
-            float buildFrac = 0.7;
-            float heartbeat;
-            if (pulseT < buildFrac) {
-              float t1 = pulseT / buildFrac;
-              heartbeat = pow(t1, 3.2);
-            } else {
-              float t2 = (pulseT - buildFrac) / (1.0 - buildFrac);
-              heartbeat = pow(1.0 - t2, 1.4);
-            }
-            float breatheGrowth = uPulse * 0.16 * heartbeat;
+            // (Curve itself now lives in heartbeatAt() above — unchanged.)
+            float heartbeat = heartbeatAt(pt);
+            // The opacity dip used to be driven by this same instant, so the
+            // region reached its widest point and its dimmest point on the
+            // exact same frame — which reads as an animation switching state
+            // rather than something alive. A real inhale expands first and
+            // the change in tone follows it. ~110ms of lag is small enough
+            // that it still reads as one beat, large enough to feel organic.
+            float heartbeatLag = heartbeatAt(pt - 0.11);
+            // Slight directional bias: the growth was perfectly isotropic,
+            // which is exactly what makes a balloon read as a balloon.
+            // Reusing the smooth angular field at ~a fifth of Swell's
+            // influence tilts the expansion gently off-centre without
+            // turning it into Swell's overt morphing.
+            float breatheDir = mix(1.0, 0.6 + 0.8 * dirNoise, 0.22);
+            float breatheGrowth = uPulse * 0.16 * heartbeat * breatheDir;
             // Current never grows/distorts the shape — see PainVariant's
             // docblock — so it contributes nothing to growth at all.
             // uGrowthScale: per-region multiplier (see growthScaleForId in
@@ -1743,8 +1796,13 @@ function PainPatchMesh({
             // TEMP FOR DEMO RECORDING — amplitude raised (0.34 -> 0.55) so
             // the swell/recede is clearly visible on video. REVERT to 0.34
             // after recording.
-            float growth = growthT * (0.4 + 1.3 * dirNoise) * uDrift * 0.55 * uGrowthScale
-              + breatheGrowth;
+            // Per-point blend between the current growth curve and its lagged
+            // copy, weighted by the angular field — so how far behind the
+            // boundary trails varies around the perimeter (surface tension),
+            // instead of the whole shape simply running late.
+            float growthTEdge = mix(growthT, growthTLag, 0.55 * dirField);
+            float swellGrowth = growthTEdge * (0.4 + 1.3 * dirField) * uDrift * 0.55 * uGrowthScale;
+            float growth = swellGrowth + breatheGrowth;
             vec2 grownUv = uCenter + toCenter / (1.0 + growth);
 
             // Current (Fog) only: let the boundary itself fray instead of
@@ -1850,11 +1908,20 @@ function PainPatchMesh({
             // ever be seen — bail out before the fog chain rather than after.
             if (shaped <= 0.0) discard;
 
-            // Reuses the same strained-heartbeat curve as breatheGrowth
-            // above (not a separate sin()) so the opacity dip and the
-            // scale pulse land on the exact same build-then-release beat —
-            // one coherent heartbeat, not two independently-timed pulses.
-            float breathe = 1.0 - uPulse * 0.45 * heartbeat;
+            // Same strained-heartbeat curve as breatheGrowth above (not a
+            // separate sin(), so it is still ONE beat) — but sampled slightly
+            // in the past, so the tonal change trails the expansion instead
+            // of landing on the same frame. See heartbeatLag above.
+            //
+            // Rim weighting: dimming the whole region by the same factor made
+            // the beat read as the layer blinking. Weighting the dip by
+            // distance from the core (norm is 1 at the dense centre, 0 at the
+            // rim) lets the centre hold nearly steady while the outer falloff
+            // does most of the moving — pressure radiating outward, which is
+            // also what keeps "is this region selected?" unambiguous through
+            // the whole cycle.
+            float rimWeight = mix(1.35, 0.45, norm);
+            float breathe = clamp(1.0 - uPulse * 0.45 * heartbeatLag * rimWeight, 0.0, 1.0);
             // Current: volumetric fog now, not liquid — replaces that
             // entirely (this variant keeps getting redesigned, which is
             // fine; its whole job is exploring options). "3D within the
@@ -2028,21 +2095,55 @@ function PainPatchMesh({
               valueNoise(vUv * 0.6 + vec2(warpTime * 0.012, warpTime * -0.009)),
               valueNoise(vUv * 0.6 + vec2(warpTime * -0.010 + 5.2, warpTime * 0.011 + 1.7))
             );
+            // Flow coupled to the boundary. Until now the internal field and
+            // the boundary growth were completely independent, which is why
+            // the result read as "a shape being scaled while a texture moves
+            // inside it" rather than one mass: real viscous material pushes
+            // its own interior outward as it swells and lets it settle back
+            // as it recedes. Biasing the sampling coordinate along toCenter
+            // by the current swell amount does exactly that, and since it is
+            // driven by swellGrowth it is inherently zero for every other
+            // variant.
+            vec2 flowBias = toCenter * swellGrowth * 0.55;
             vec2 warpedUv = vUv * 1.2 + (warpField - 0.5) * 0.7
-              + vec2(driftTime * 0.012, -driftTime * 0.010);
+              + vec2(driftTime * 0.012, -driftTime * 0.010) - flowBias;
             float cloud = valueNoise(warpedUv);
-            // Floor raised (0.2 -> 0.82) — the fog was modulating overall
-            // peak alpha enough that a region's apparent intensity (and,
-            // combined with each region's independent uPhase, how it
-            // compared to other selected regions at any given moment)
-            // wasn't reliable. This must stay legible for two reasons: it
-            // needs to be clear which regions are selected (especially in
-            // Aggregation, a comparison view), and once this connects to
-            // Vagalume's real --intensity-1..5 tokens, that mapping has to
-            // hold steady — not something the fog quietly overrides. The
-            // fog still shifts texture (which parts read a touch denser or
-            // softer), just never enough to dim the region as a whole.
-            float density = mix(1.0, mix(0.82, 1.0, cloud), uDrift);
+            // Redistribute CONTRAST, not level. The 0.82 alpha floor below
+            // stays exactly where it is (it is what keeps a region's apparent
+            // intensity reliable — see the note there), so instead of letting
+            // the cloud field scale alpha, it modulates the falloff exponent:
+            // denser patches fall off more slowly and read thicker, thinner
+            // patches fall off harder. norm is 1 at the true core, and 1 to
+            // any power is 1, so the dense centre is mathematically untouched
+            // — only the shape of the outer gradient redistributes.
+            // Gated on uDrift (a uniform) so no other variant's shaped value —
+            // Fog's in particular, which already has currentDensity folded
+            // into it above — is touched at all.
+            if (uDrift > 0.5) {
+              float swellExp = mix(1.0, mix(1.26, 0.80, cloud), uDrift);
+              shaped = basePeak * pow(norm, swellExp);
+            }
+            // Breathing: one very large, very slow gradient so the region is
+            // not a flat tint. High floor (0.90) and a very low rate — enough
+            // to give the fill some internal variation without introducing
+            // motion that competes with the beat.
+            float breatheField = valueNoise(vUv * 0.9 + vec2(11.3, 4.7) + mod(pt, 1000.0) * 0.004);
+            float breatheGrain = mix(1.0, mix(0.90, 1.0, breatheField), uPulse);
+            // Floor stays at 0.82 — the fog was modulating overall peak alpha
+            // enough that a region's apparent intensity (and, combined with
+            // each region's independent uPhase, how it compared to other
+            // selected regions at any given moment) wasn't reliable. This must
+            // stay legible: it needs to be clear which regions are selected
+            // (especially in Aggregation, a comparison view), and once this
+            // connects to Vagalume's real --intensity-1..5 tokens that mapping
+            // has to hold steady. Swell's internal redistribution now happens
+            // through swellExp above (contrast), not here (level).
+            float density = mix(1.0, mix(0.82, 1.0, cloud), uDrift) * breatheGrain;
+            // Micro warmth at the crest of the beat: a few percent lift
+            // toward the highlight at the peak, so the pulse reads as light
+            // arriving from beneath the surface rather than as an alpha
+            // change. Deliberately tiny — the hue must not visibly shift.
+            currentColor = mix(currentColor, mix(currentColor, vec3(1.0), 0.06), uPulse * heartbeat);
             float alpha = shaped * breathe * density;
             gl_FragColor = vec4(currentColor, alpha);
           }
