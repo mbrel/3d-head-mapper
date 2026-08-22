@@ -1796,8 +1796,13 @@ function PainPatchMesh({
             // TEMP FOR DEMO RECORDING — amplitude raised (0.34 -> 0.55) so
             // the swell/recede is clearly visible on video. REVERT to 0.34
             // after recording.
-            float growth = growthT * (0.4 + 1.3 * dirNoise) * uDrift * 0.55 * uGrowthScale
-              + breatheGrowth;
+            // Per-point blend between the current growth curve and its lagged
+            // copy, weighted by the angular field — so how far behind the
+            // boundary trails varies around the perimeter (surface tension),
+            // instead of the whole shape simply running late.
+            float growthTEdge = mix(growthT, growthTLag, 0.55 * dirField);
+            float swellGrowth = growthTEdge * (0.4 + 1.3 * dirField) * uDrift * 0.55 * uGrowthScale;
+            float growth = swellGrowth + breatheGrowth;
             vec2 grownUv = uCenter + toCenter / (1.0 + growth);
 
             // Current (Fog) only: let the boundary itself fray instead of
