@@ -2176,7 +2176,13 @@ function RegionMesh({
   const outlineMatRef = useRef<THREE.MeshBasicMaterial>(null);
   const [hovered, setHovered] = useState(false);
 
-  useFrame(() => {
+  // Was a useFrame running on all 17 regions every frame (~1020 material
+  // writes/sec) regardless of whether hover/selection actually changed —
+  // the main cause of the reported lag on older hardware. State-driven
+  // instead: only touches the materials when selected/hovered/colors
+  // actually change, which for an idle cursor is zero times per second
+  // instead of 60.
+  useEffect(() => {
     const fill = fillMatRef.current;
     const line = outlineMatRef.current;
     if (fill) {
@@ -2201,7 +2207,7 @@ function RegionMesh({
         line.opacity = 0.55;
       }
     }
-  });
+  }, [selected, hovered, selectedColor, lineColor]);
 
   return (
     <group>
