@@ -68,20 +68,20 @@ function Index() {
       <PortfolioHeader />
       <div className="mx-auto max-w-5xl px-6 py-10">
         <header className="mb-6">
-          <p className="text-xs uppercase tracking-[0.2em] text-muted-foreground">
+          <p className="text-xs uppercase tracking-widest text-muted-foreground">
             Vagalume · spike
           </p>
-          <h1 className="mt-2 text-2xl font-medium tracking-tight">
+          <h1 className="mt-2 font-display text-3xl font-normal leading-tight tracking-tight">
             3D headache map
           </h1>
-          <p className="mt-2 max-w-xl text-sm text-muted-foreground">
+          <p className="mt-3 max-w-xl text-sm font-light leading-relaxed text-muted-foreground">
             {mode === "selection"
               ? "Drag to rotate. Tap a region on the front, sides or back of the head to select or deselect."
               : "Drag to rotate."}
           </p>
           <a
             href="https://martinaperez.com/notes/representing-pain"
-            className="mt-1 inline-block text-xs text-muted-foreground underline decoration-muted-foreground/40 underline-offset-2 hover:text-foreground transition-colors"
+            className="mt-2 inline-block text-xs text-muted-foreground underline decoration-muted-foreground/40 underline-offset-2 hover:text-foreground transition-colors"
           >
             Read how this was built →
           </a>
