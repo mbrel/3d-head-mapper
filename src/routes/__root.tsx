@@ -135,6 +135,20 @@ function RootShell({ children }: { children: ReactNode }) {
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
 
+  useEffect(() => {
+    import("posthog-js").then(({ default: posthog }) => {
+      posthog.init("phc_oiUWKJHzDoG6w5q2yZDXHP8hFcnsS6TjivPSwPkMMxUC", {
+        api_host: "https://us.i.posthog.com",
+        person_profiles: "always",
+        capture_pageview: true,
+        capture_pageleave: true,
+        autocapture: true,
+        enable_heatmaps: true,
+        capture_performance: { web_vitals: true },
+      });
+    });
+  }, []);
+
   return (
     <QueryClientProvider client={queryClient}>
       {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
