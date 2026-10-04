@@ -1,3 +1,5 @@
+import posthog from "posthog-js";
+
 /** Footer matching the main portfolio site: logo left, attribution right. */
 export function PortfolioFooter() {
   return (
@@ -14,6 +16,7 @@ export function PortfolioFooter() {
           An experiment by{" "}
           <a
             href="https://martinaperez.com/me"
+            onClick={() => posthog.capture("attribution_clicked")}
             className="font-semibold text-foreground/80 underline decoration-current/30 underline-offset-2 transition-colors hover:text-foreground"
           >
             Martina Pérez
