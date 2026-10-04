@@ -69,12 +69,15 @@ function Index() {
       <div className="mx-auto max-w-5xl px-6 py-10">
         <header className="mb-6">
           <p className="text-xs uppercase tracking-widest text-muted-foreground">
-            Vagalume · spike
+            A design exploration for Vagalume
           </p>
           <h1 className="mt-2 font-display text-3xl font-normal leading-tight tracking-tight">
             3D headache map
           </h1>
           <p className="mt-3 max-w-xl text-sm font-light leading-relaxed text-muted-foreground">
+            How could someone mark exactly where a headache hurts? This tests
+            selecting pain locations directly on a 3D head, for Vagalume's
+            headache tracker.{" "}
             {mode === "selection"
               ? "Drag to rotate. Tap a region on the front, sides or back of the head to select or deselect."
               : "Drag to rotate."}

@@ -6,11 +6,13 @@ export function PortfolioFooter() {
     <footer className="px-8 md:px-16 lg:px-24 py-16">
       <div className="flex items-center justify-between">
         <a
-          href="https://martinaperez.com/"
-          className="text-lg text-muted-foreground hover:opacity-70 transition-opacity"
-          style={{ fontFamily: "'Redacted Script', cursive" }}
+          href="https://martinaperez.com/me"
+          className="flex items-baseline gap-2 text-muted-foreground hover:opacity-70 transition-opacity"
         >
-          martina brel
+          <span className="text-sm">An experiment by</span>
+          <span className="text-lg" style={{ fontFamily: "'Redacted Script', cursive" }}>
+            martina brel
+          </span>
         </a>
         <a
           href="https://www.linkedin.com/in/martinabrel/"
