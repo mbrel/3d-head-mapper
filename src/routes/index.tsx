@@ -13,10 +13,10 @@ import {
 // underlying head + selection data (see HeadViewMode's docblock in
 // Head3D.tsx for what each one renders and why).
 const TABS: { id: HeadViewMode; label: string }[] = [
-  { id: "empty", label: "Empty" },
-  { id: "selection", label: "Selection" },
-  { id: "active", label: "Active" },
-  { id: "aggregation", label: "Aggregation" },
+  { id: "empty", label: "No pain" },
+  { id: "selection", label: "Mark pain" },
+  { id: "active", label: "Active pain" },
+  { id: "aggregation", label: "Over time" },
 ];
 
 // Active tab only — three explorations of the "pain beneath porcelain"
