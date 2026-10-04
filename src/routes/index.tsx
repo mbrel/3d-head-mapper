@@ -75,12 +75,9 @@ function Index() {
             3D headache map
           </h1>
           <p className="mt-3 max-w-xl text-sm font-light leading-relaxed text-muted-foreground">
-            How could someone mark exactly where a headache hurts? This tests
-            selecting pain locations directly on a 3D head, for Vagalume's
-            headache tracker.{" "}
-            {mode === "selection"
-              ? "Drag to rotate. Tap a region on the front, sides or back of the head to select or deselect."
-              : "Drag to rotate."}
+            How could someone mark exactly where a headache hurts — and
+            explore what it might feel like? Drag to rotate, tap a region to
+            select it.
           </p>
           <a
             href="https://martinaperez.com/notes/representing-pain"
