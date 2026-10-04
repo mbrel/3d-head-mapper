@@ -13,7 +13,7 @@ export function PortfolioFooter() {
         <p className="text-sm text-muted-foreground">
           An experiment by{" "}
           <a
-            href="https://martinaperez.com/me"
+            href="https://martinaperez.com/"
             className="font-semibold text-foreground/80 underline decoration-current/30 underline-offset-2 transition-colors hover:text-foreground"
           >
             Martina Pérez
