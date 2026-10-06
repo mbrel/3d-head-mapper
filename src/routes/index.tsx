@@ -69,7 +69,7 @@ function Index() {
       <div className="mx-auto max-w-5xl px-6 py-10">
         <header className="mb-6">
           <p className="text-xs uppercase tracking-widest text-muted-foreground">
-            A design exploration
+            Design exploration
           </p>
           <h1 className="mt-2 font-display text-3xl font-normal leading-tight tracking-tight">
             3D headache map
