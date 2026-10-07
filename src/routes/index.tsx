@@ -167,12 +167,6 @@ function Index() {
             Pain is hard to put into words. Rotate the head, mark where it hurts, and see four ways
             of showing how it feels.
           </p>
-          <a
-            href="https://martinaperez.com/notes/representing-pain"
-            className="mt-2 inline-block text-xs text-muted-foreground underline decoration-muted-foreground/40 underline-offset-2 hover:text-foreground transition-colors"
-          >
-            Read the note →
-          </a>
         </header>
 
         {/* Pain Representation Lab tabs — same underlying head + selection,
@@ -322,6 +316,28 @@ function Index() {
             )}
           </aside>
         </div>
+
+        {/* After trying it: the why, as a secondary action */}
+        <section className="mt-16 max-w-xl">
+          <h2 className="font-display text-xl font-normal tracking-tight">
+            Why a head, and not a form?
+          </h2>
+          <p className="mt-2 text-sm font-light leading-relaxed text-muted-foreground">
+            The design decisions behind this map, and what testing it with people changed.
+          </p>
+          <a
+            href="https://martinaperez.com/notes/representing-pain"
+            onClick={() =>
+              posthog.capture("cta_clicked", {
+                cta: "read_note",
+                location: "head_map_after_canvas",
+              })
+            }
+            className="mt-5 inline-block rounded-full border border-foreground px-6 py-3 text-sm tracking-wide text-foreground transition-opacity hover:opacity-70"
+          >
+            Read the note →
+          </a>
+        </section>
       </div>
       <PortfolioFooter />
     </div>
