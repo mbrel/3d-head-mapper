@@ -1,13 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
+import posthog from "posthog-js";
 import { Head3D, type HeadViewMode, type PainVariant } from "@/components/Head3D";
 import { PortfolioHeader } from "@/components/PortfolioHeader";
 import { PortfolioFooter } from "@/components/PortfolioFooter";
-import {
-  HEAD_REGION_IDS,
-  HEAD_REGION_LABELS,
-  type HeadRegionId,
-} from "@/lib/headRegions";
+import { HEAD_REGION_IDS, HEAD_REGION_LABELS, type HeadRegionId } from "@/lib/headRegions";
 
 // Pain Representation Lab: four independent visual states over the same
 // underlying head + selection data (see HeadViewMode's docblock in
@@ -28,9 +25,21 @@ const TABS: { id: HeadViewMode; label: string }[] = [
 // display text changed here.
 const PAIN_VARIANTS: { id: PainVariant; label: string; hint: string }[] = [
   { id: "diffusion", label: "Diffusion", hint: "Static — soft embedded color, no motion" },
-  { id: "breathing", label: "Breathing", hint: "Grows slightly and returns, opacity fading in sync — a calm inhale/exhale" },
-  { id: "current", label: "Fog", hint: "Billowy fog drifts slowly in one direction and fades softly at the edges; boundary stays still" },
-  { id: "drift", label: "Swell", hint: "Boundary swells and recedes unevenly against resistance, while density redistributes internally like a viscous gel" },
+  {
+    id: "breathing",
+    label: "Breathing",
+    hint: "Grows slightly and returns, opacity fading in sync — a calm inhale/exhale",
+  },
+  {
+    id: "current",
+    label: "Fog",
+    hint: "Billowy fog drifts slowly in one direction and fades softly at the edges; boundary stays still",
+  },
+  {
+    id: "drift",
+    label: "Swell",
+    hint: "Boundary swells and recedes unevenly against resistance, while density redistributes internally like a viscous gel",
+  },
 ];
 
 export const Route = createFileRoute("/")({
@@ -45,22 +54,102 @@ export const Route = createFileRoute("/")({
       { property: "og:title", content: "3D Headache Map — Vagalume spike · Martina Pérez" },
       {
         property: "og:description",
-        content: "Technical spike: rotatable 3D head for selecting headache regions, using the Vagalume region model.",
+        content:
+          "Technical spike: rotatable 3D head for selecting headache regions, using the Vagalume region model.",
       },
     ],
   }),
   component: Index,
 });
 
+/**
+ * Idle walkthrough: until the visitor does anything, the head turns slowly
+ * and walks through what the tool can do: mark pain, the four ways of
+ * showing active pain, then the view over time; then again with other
+ * regions. The first gesture on the head or the controls stops it and
+ * leaves whatever is on screen.
+ */
+type TourStep = {
+  mode: HeadViewMode;
+  variant?: PainVariant;
+  select: HeadRegionId[];
+  label: string;
+};
+const TOUR_ROUNDS: HeadRegionId[][] = [
+  ["left_temple", "right_temple", "forehead"],
+  ["back_head_lower", "left_cervical", "right_cervical"],
+  ["crown", "left_eye", "right_eye"],
+];
+const tourSteps = (regions: HeadRegionId[]): TourStep[] => [
+  { mode: "selection", select: regions.slice(0, 1), label: "Mark pain" },
+  { mode: "selection", select: regions.slice(0, 2), label: "Mark pain" },
+  { mode: "selection", select: regions, label: "Mark pain" },
+  { mode: "active", variant: "diffusion", select: regions, label: "Active pain · Diffusion" },
+  { mode: "active", variant: "breathing", select: regions, label: "Active pain · Breathing" },
+  { mode: "active", variant: "current", select: regions, label: "Active pain · Fog" },
+  { mode: "active", variant: "drift", select: regions, label: "Active pain · Swell" },
+  { mode: "aggregation", select: regions, label: "Over time" },
+];
+const TOUR: TourStep[] = TOUR_ROUNDS.flatMap(tourSteps);
+const TOUR_STEP_MS = 3500;
+
 function Index() {
   const [selected, setSelected] = useState<HeadRegionId[]>([]);
   const [mode, setMode] = useState<HeadViewMode>("selection");
   const [painVariant, setPainVariant] = useState<PainVariant>("diffusion");
 
+  const reducedMotion =
+    typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const isTouch = typeof window !== "undefined" && window.matchMedia("(hover: none)").matches;
+  const [touring, setTouring] = useState(!reducedMotion);
+  const [tourIndex, setTourIndex] = useState(-1);
+  const [canvasTouched, setCanvasTouched] = useState(false);
+  const tourStart = useRef(typeof performance !== "undefined" ? performance.now() : 0);
+
+  useEffect(() => {
+    if (!touring) return;
+    const apply = (i: number) => {
+      const step = TOUR[i % TOUR.length]!;
+      setMode(step.mode);
+      if (step.variant) setPainVariant(step.variant);
+      setSelected(step.select);
+      setTourIndex(i % TOUR.length);
+    };
+    let i = tourIndex < 0 ? 0 : tourIndex + 1;
+    const first = window.setTimeout(() => apply(i), tourIndex < 0 ? 1200 : 0);
+    const id = window.setInterval(() => apply(++i), TOUR_STEP_MS);
+    return () => {
+      window.clearTimeout(first);
+      window.clearInterval(id);
+    };
+    // runs once per tour; tourIndex is only read to resume
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [touring]);
+
+  const stopTour = (trigger: "canvas" | "controls") => {
+    if (!touring) return;
+    setTouring(false);
+    posthog.capture("head_map_tour_stopped", {
+      step: tourIndex >= 0 ? TOUR[tourIndex]!.label : "start",
+      trigger,
+      seconds: Math.round((performance.now() - tourStart.current) / 1000),
+    });
+  };
+
+  const onCanvasGesture = () => {
+    const wasTouring = touring;
+    stopTour("canvas");
+    if (canvasTouched) return;
+    setCanvasTouched(true);
+    posthog.capture("head_map_canvas_interacted", {
+      step: tourIndex >= 0 ? TOUR[tourIndex]!.label : "start",
+      during_tour: wasTouring,
+      seconds: Math.round((performance.now() - tourStart.current) / 1000),
+    });
+  };
+
   const toggle = useCallback((id: HeadRegionId) => {
-    setSelected((prev) =>
-      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
-    );
+    setSelected((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   }, []);
 
   return (
@@ -75,9 +164,8 @@ function Index() {
             3D headache map
           </h1>
           <p className="mt-3 max-w-xl text-sm font-light leading-relaxed text-muted-foreground">
-            How could someone mark exactly where a headache hurts — and
-            explore what it might feel like? Drag to rotate, tap a region to
-            select it.
+            How could someone mark exactly where a headache hurts, and explore what it might feel
+            like?
           </p>
           <a
             href="https://martinaperez.com/notes/representing-pain"
@@ -90,7 +178,11 @@ function Index() {
         {/* Pain Representation Lab tabs — same underlying head + selection,
             four independent renderings of it (see HeadViewMode in
             Head3D.tsx). Switching tabs never clears `selected`. */}
-        <div className="mb-6 flex flex-wrap items-center gap-3">
+        <div
+          className="mb-6 flex flex-wrap items-center gap-3"
+          onPointerDownCapture={() => stopTour("controls")}
+          onKeyDownCapture={() => stopTour("controls")}
+        >
           <div className="inline-flex gap-1 rounded-full border p-1">
             {TABS.map((tab) => (
               <button
@@ -148,6 +240,8 @@ function Index() {
             // canvas, so there's no visible ring or vignette — just enough
             // that the sculpture reads as gently lit within a space, not
             // pasted on a flat card.
+            onPointerDown={onCanvasGesture}
+            onPointerMove={onCanvasGesture}
             className="relative aspect-square w-full overflow-hidden"
             style={{
               background:
@@ -155,13 +249,34 @@ function Index() {
               borderRadius: "1.5rem",
             }}
           >
-            <Head3D selected={selected} onToggle={toggle} mode={mode} painVariant={painVariant} />
-            <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 text-[11px] uppercase tracking-[0.18em] text-muted-foreground">
-              drag to rotate
-            </div>
+            <Head3D
+              selected={selected}
+              onToggle={toggle}
+              mode={mode}
+              painVariant={painVariant}
+              autoRotate={touring}
+            />
+            {!canvasTouched && (
+              <div
+                className="pointer-events-none absolute left-4 top-4 z-10 rounded-full border bg-background/80 px-3 py-1.5 text-[11px] text-muted-foreground backdrop-blur"
+                aria-live="polite"
+              >
+                {touring && tourIndex >= 0
+                  ? `${TOUR[tourIndex]!.label} · ${isTouch ? "touch" : "drag"} to take over`
+                  : touring
+                    ? `${isTouch ? "Touch" : "Drag"} to take over`
+                    : isTouch
+                      ? "Drag to rotate, tap to mark where it hurts"
+                      : "Drag to rotate, click to mark where it hurts"}
+              </div>
+            )}
           </div>
 
-          <aside className="rounded-2xl border p-4">
+          <aside
+            className="rounded-2xl border p-4"
+            onPointerDownCapture={() => stopTour("controls")}
+            onKeyDownCapture={() => stopTour("controls")}
+          >
             <h2 className="text-sm font-medium">Selected regions</h2>
             <p className="mt-1 text-xs text-muted-foreground">
               {selected.length === 0

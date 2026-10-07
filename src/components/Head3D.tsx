@@ -2480,7 +2480,15 @@ function Fallback() {
   return null;
 }
 
-export function Head3D({ selected, onToggle, mode, painVariant }: HeadContentProps) {
+/** `autoRotate`: slow turntable spin, used by the idle walkthrough until the
+    visitor touches anything. */
+export function Head3D({
+  selected,
+  onToggle,
+  mode,
+  painVariant,
+  autoRotate = false,
+}: HeadContentProps & { autoRotate?: boolean }) {
   return (
     <div className="w-full h-full">
       <Canvas
@@ -2573,6 +2581,8 @@ export function Head3D({ selected, onToggle, mode, painVariant }: HeadContentPro
           minPolarAngle={Math.PI * 0.2}
           maxPolarAngle={Math.PI * 0.62}
           rotateSpeed={0.9}
+          autoRotate={autoRotate}
+          autoRotateSpeed={0.9}
         />
       </Canvas>
     </div>
