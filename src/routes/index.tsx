@@ -164,14 +164,14 @@ function Index() {
             3D headache map
           </h1>
           <p className="mt-3 max-w-xl text-sm font-light leading-relaxed text-muted-foreground">
-            How could someone mark exactly where a headache hurts, and explore what it might feel
-            like?
+            Pain is hard to put into words. Rotate the head, mark where it hurts, and see four ways
+            of showing how it feels.
           </p>
           <a
             href="https://martinaperez.com/notes/representing-pain"
             className="mt-2 inline-block text-xs text-muted-foreground underline decoration-muted-foreground/40 underline-offset-2 hover:text-foreground transition-colors"
           >
-            Read how this was built →
+            Read the note →
           </a>
         </header>
 
