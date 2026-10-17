@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useState, useCallback, useEffect, useRef } from "react";
 import posthog from "posthog-js";
+import { ArrowCounterClockwise } from "@phosphor-icons/react";
 import { Head3D, type HeadViewMode, type PainVariant } from "@/components/Head3D";
 import { PortfolioHeader } from "@/components/PortfolioHeader";
 import { PortfolioFooter } from "@/components/PortfolioFooter";
@@ -289,10 +290,24 @@ function Index() {
             onPointerDownCapture={() => stopTour("controls")}
             onKeyDownCapture={() => stopTour("controls")}
           >
-            <h2 className="text-sm font-medium">Selected regions</h2>
+            {/* Same reset control as Wire Lab's Controls panel (replaced a
+                "Clear" button at the bottom of the list). */}
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-medium">Selected regions</h2>
+              <button
+                type="button"
+                onClick={() => setSelected([])}
+                disabled={selected.length === 0}
+                aria-label="Clear selected regions"
+                title="Clear selected regions"
+                className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+              >
+                <ArrowCounterClockwise size={16} />
+              </button>
+            </div>
             <p className="mt-1 text-xs text-muted-foreground">
               {selected.length === 0
-                ? "None yet — tap the head."
+                ? "None yet. Tap the head."
                 : `${selected.length} of ${HEAD_REGION_IDS.length}`}
             </p>
             <ul className="mt-3 space-y-1.5">
@@ -323,15 +338,6 @@ function Index() {
                 );
               })}
             </ul>
-            {selected.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setSelected([])}
-                className="mt-4 w-full rounded-md border px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-secondary"
-              >
-                Clear
-              </button>
-            )}
           </aside>
         </div>
 
