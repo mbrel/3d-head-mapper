@@ -226,7 +226,7 @@ function Index() {
           view on arrival. */}
       <div className="mx-auto max-w-5xl px-6 pt-2 pb-10">
         <header className="mb-5">
-          <p className="text-xs uppercase tracking-widest text-muted-foreground">
+          <p className="font-['JetBrains_Mono',ui-monospace,monospace] text-[11px] uppercase tracking-[0.12em] text-muted-foreground">
             Design exploration
           </p>
           <h1 className="mt-1 font-display text-2xl font-medium leading-snug">3D headache map</h1>
