@@ -269,3 +269,29 @@
     animation: none;
   }
 }
+
+/* Regions panel: a scrollbar that is always visible (macOS hides overlay
+   scrollbars until you scroll), so people see there are more regions
+   below. Styling ::-webkit-scrollbar turns the overlay off in Chrome and
+   Safari; scrollbar-color does the same in Firefox. */
+/* Firefox only: in Chrome the standard properties would override (and
+   disable) the ::-webkit-scrollbar styles below. */
+@supports not selector(::-webkit-scrollbar) {
+  .regions-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in oklab, var(--foreground) 22%, transparent) transparent;
+  }
+}
+.regions-scroll::-webkit-scrollbar {
+  width: 8px;
+}
+.regions-scroll::-webkit-scrollbar-track {
+  background: transparent;
+  margin: 14px 0;
+}
+.regions-scroll::-webkit-scrollbar-thumb {
+  background: color-mix(in oklab, var(--foreground) 22%, transparent);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}

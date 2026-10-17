@@ -286,7 +286,7 @@ function Index() {
           </div>
 
           <aside
-            className="rounded-2xl border p-4 md:max-h-[clamp(440px,calc(100svh-200px),740px)] md:overflow-y-auto"
+            className="regions-scroll rounded-2xl border p-4 md:max-h-[clamp(440px,calc(100svh-200px),740px)] md:overflow-y-scroll"
             onPointerDownCapture={() => stopTour("controls")}
             onKeyDownCapture={() => stopTour("controls")}
           >
@@ -305,19 +305,14 @@ function Index() {
                 <ArrowCounterClockwise size={16} />
               </button>
             </div>
-            {/* Only the empty state needs a line; once regions are marked
-                they sit at the top of the list, so a count adds nothing. */}
-            {selected.length === 0 && (
-              <p className="mt-1 text-xs text-muted-foreground">None yet. Tap the head.</p>
-            )}
+            {/* Anatomical order stays fixed (Martina: re-sorting moved rows
+                under the cursor), so a short count tells you about marked
+                regions scrolled out of view. No "of 17": the total adds nothing. */}
+            <p className="mt-1 text-xs text-muted-foreground">
+              {selected.length === 0 ? "None yet. Tap the head." : `${selected.length} selected`}
+            </p>
             <ul className="mt-3 space-y-1.5">
-              {/* Marked regions first (in anatomical order), then the rest,
-                  so what's selected is always in view even when the list
-                  scrolls. */}
-              {[
-                ...HEAD_REGION_IDS.filter((id) => selected.includes(id)),
-                ...HEAD_REGION_IDS.filter((id) => !selected.includes(id)),
-              ].map((id) => {
+              {HEAD_REGION_IDS.map((id) => {
                 const on = selected.includes(id);
                 return (
                   <li key={id}>
