@@ -5,6 +5,7 @@ import { ArrowCounterClockwise } from "@phosphor-icons/react";
 import { Head3D, type HeadViewMode, type PainVariant } from "@/components/Head3D";
 import { PortfolioHeader } from "@/components/PortfolioHeader";
 import { PortfolioFooter } from "@/components/PortfolioFooter";
+import { DesignNote } from "@/components/DesignNote";
 import { HEAD_REGION_IDS, HEAD_REGION_LABELS, type HeadRegionId } from "@/lib/headRegions";
 
 // Pain Representation Lab: four independent visual states over the same
@@ -230,8 +231,7 @@ function Index() {
           </p>
           <h1 className="mt-1 font-display text-2xl font-medium leading-snug">3D headache map</h1>
           <p className="mt-1.5 max-w-4xl text-[15px] leading-[1.6] text-muted-foreground">
-            Pain is hard to put into words. Rotate the head, mark where it hurts, and see four ways
-            of showing how it feels.
+            Mark where it hurts, then see four ways of showing how it feels.
           </p>
         </header>
 
@@ -340,13 +340,12 @@ function Index() {
           </aside>
         </div>
 
-        {/* After trying it: the why, as a secondary action */}
-        <section className="mt-16 max-w-xl">
-          <h2 className="font-display text-xl font-normal tracking-tight">
-            Why a head, and not a form?
-          </h2>
-          <p className="mt-2 text-sm font-light leading-relaxed text-muted-foreground">
-            The design decisions behind this map, and what testing it with people changed.
+        {/* After trying it: the why, as a design note, with the full story one click away */}
+        <DesignNote accent="var(--head-selected)">
+          <p>
+            I chose a head instead of a form because people describe pain by where it is, not by
+            anatomical labels. Testing it changed the plan: once people could rotate the head, they
+            wanted to mark their ears and nose too, so the map grew to 17 regions.
           </p>
           <a
             href="https://martinaperez.com/notes/representing-pain"
@@ -356,11 +355,11 @@ function Index() {
                 location: "head_map_after_canvas",
               })
             }
-            className="mt-5 inline-block rounded-full border border-foreground px-6 py-3 text-sm tracking-wide text-foreground transition-opacity hover:opacity-70"
+            className="inline-block rounded-full border border-foreground px-6 py-3 text-sm tracking-wide text-foreground transition-opacity hover:opacity-70"
           >
             Read the note →
           </a>
-        </section>
+        </DesignNote>
       </div>
       <PortfolioFooter />
     </div>
