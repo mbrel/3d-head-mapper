@@ -225,13 +225,11 @@ function Index() {
           view on arrival. */}
       <div className="mx-auto max-w-5xl px-6 pt-2 pb-10">
         <header className="mb-5">
-          <p className="text-[11px] uppercase tracking-widest text-muted-foreground">
+          <p className="text-xs uppercase tracking-widest text-muted-foreground">
             Design exploration
           </p>
-          <h1 className="mt-1 font-display text-2xl font-normal leading-tight tracking-tight">
-            3D headache map
-          </h1>
-          <p className="mt-1.5 max-w-3xl text-sm font-light leading-relaxed text-muted-foreground">
+          <h1 className="mt-1 font-display text-2xl font-medium leading-snug">3D headache map</h1>
+          <p className="mt-1.5 max-w-4xl text-[15px] leading-[1.6] text-muted-foreground">
             Pain is hard to put into words. Rotate the head, mark where it hurts, and see four ways
             of showing how it feels.
           </p>
