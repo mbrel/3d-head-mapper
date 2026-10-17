@@ -269,16 +269,45 @@ function Index() {
             />
             {!canvasTouched && (
               <div
-                className="pointer-events-none absolute bottom-4 left-4 z-10 rounded-full border bg-background/80 px-3 py-1.5 text-[11px] text-muted-foreground backdrop-blur"
+                className={`pointer-events-none absolute bottom-4 left-4 z-10 flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[11px] backdrop-blur transition-colors duration-500 ${touring ? "" : "bg-background/80 text-muted-foreground"}`}
+                style={
+                  touring
+                    ? {
+                        background:
+                          "color-mix(in oklab, var(--head-selected) 10%, var(--background))",
+                        borderColor: "color-mix(in oklab, var(--head-selected) 35%, transparent)",
+                      }
+                    : undefined
+                }
                 aria-live="polite"
               >
-                {touring && tourIndex >= 0
-                  ? `${TOUR[tourIndex]!.label} · ${isTouch ? "touch" : "drag"} to take over`
-                  : touring
-                    ? `${isTouch ? "Touch" : "Drag"} to take over`
-                    : isTouch
-                      ? "Drag to rotate, tap to mark where it hurts"
-                      : "Drag to rotate, click to mark where it hurts"}
+                {/* Demo state (2026-10-17): says a walkthrough is playing, in the
+                    app's own "active" blue, with a live dot; back to the neutral
+                    hint once the visitor takes over. */}
+                {touring ? (
+                  <>
+                    <span
+                      aria-hidden="true"
+                      className="demo-dot"
+                      style={{ background: "var(--head-selected)" }}
+                    />
+                    <span className="font-medium" style={{ color: "var(--head-selected)" }}>
+                      Demo
+                    </span>
+                    {(tourIndex >= 0 ? TOUR[tourIndex]!.label : null) && (
+                      <span className="text-foreground">
+                        · {tourIndex >= 0 ? TOUR[tourIndex]!.label : null}
+                      </span>
+                    )}
+                    <span className="text-muted-foreground">
+                      · {isTouch ? "touch" : "drag"} to take over
+                    </span>
+                  </>
+                ) : isTouch ? (
+                  "Drag to rotate, tap to mark where it hurts"
+                ) : (
+                  "Drag to rotate, click to mark where it hurts"
+                )}
               </div>
             )}
           </div>
