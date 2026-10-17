@@ -100,7 +100,12 @@ function Index() {
 
   const reducedMotion =
     typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const isTouch = typeof window !== "undefined" && window.matchMedia("(hover: none)").matches;
+  // Read after mount: computing it during render made the server ("Drag")
+  // and a phone ("Touch") disagree, a hydration error on touch devices.
+  const [isTouch, setIsTouch] = useState(false);
+  useEffect(() => {
+    setIsTouch(window.matchMedia("(hover: none)").matches);
+  }, []);
   const [touring, setTouring] = useState(!reducedMotion);
   const [tourIndex, setTourIndex] = useState(-1);
   const [canvasTouched, setCanvasTouched] = useState(false);
@@ -152,74 +157,86 @@ function Index() {
     setSelected((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   }, []);
 
+  // Pain Representation Lab tabs: inside the canvas (top-left) on desktop,
+  // above it on phones, where the narrow canvas would hide the forehead.
+  const labTabs = (
+    <>
+      {/* Pain Representation Lab tabs — same underlying head + selection,
+          four independent renderings of it (see HeadViewMode in
+          Head3D.tsx). Switching tabs never clears `selected`. */}
+      <div
+        className="flex flex-wrap items-center gap-2"
+        onPointerDownCapture={() => stopTour("controls")}
+        onKeyDownCapture={() => stopTour("controls")}
+        // Tabs sit on the canvas but are controls, not a gesture on the head.
+        onPointerDown={(e) => e.stopPropagation()}
+        onPointerMove={(e) => e.stopPropagation()}
+      >
+        <div className="inline-flex gap-1 rounded-full border bg-background/80 p-1 backdrop-blur">
+          {TABS.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setMode(tab.id)}
+              className={
+                "rounded-full px-3 py-1.5 text-xs font-medium transition-colors " +
+                (mode === tab.id
+                  ? "bg-secondary text-foreground"
+                  : "text-muted-foreground hover:text-foreground")
+              }
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        {mode === "active" && (
+          <>
+            <div className="flex flex-wrap items-center gap-1 rounded-full border bg-background/80 p-1 backdrop-blur">
+              {PAIN_VARIANTS.map((v) => (
+                <button
+                  key={v.id}
+                  type="button"
+                  onClick={() => setPainVariant(v.id)}
+                  title={v.hint}
+                  className={
+                    "rounded-full px-3 py-1.5 text-xs font-medium transition-colors " +
+                    (painVariant === v.id
+                      ? "bg-secondary text-foreground"
+                      : "text-muted-foreground hover:text-foreground")
+                  }
+                >
+                  {v.label}
+                </button>
+              ))}
+            </div>
+          </>
+        )}
+      </div>
+    </>
+  );
+
   return (
     <div className="min-h-screen text-foreground" style={{ background: "var(--page-gradient)" }}>
       <PortfolioHeader />
-      <div className="mx-auto max-w-5xl px-6 py-10">
-        <header className="mb-6">
-          <p className="text-xs uppercase tracking-widest text-muted-foreground">
+      {/* Compact header (2026-10-17): the canvas starts ~180px down instead
+          of ~320px on a 820px-tall laptop screen, so the whole head is in
+          view on arrival. */}
+      <div className="mx-auto max-w-5xl px-6 pt-2 pb-10">
+        <header className="mb-5">
+          <p className="text-[11px] uppercase tracking-widest text-muted-foreground">
             Design exploration
           </p>
-          <h1 className="mt-2 font-display text-3xl font-normal leading-tight tracking-tight">
+          <h1 className="mt-1 font-display text-2xl font-normal leading-tight tracking-tight">
             3D headache map
           </h1>
-          <p className="mt-3 max-w-xl text-sm font-light leading-relaxed text-muted-foreground">
+          <p className="mt-1.5 max-w-3xl text-sm font-light leading-relaxed text-muted-foreground">
             Pain is hard to put into words. Rotate the head, mark where it hurts, and see four ways
             of showing how it feels.
           </p>
         </header>
 
-        {/* Pain Representation Lab tabs — same underlying head + selection,
-            four independent renderings of it (see HeadViewMode in
-            Head3D.tsx). Switching tabs never clears `selected`. */}
-        <div
-          className="mb-6 flex flex-wrap items-center gap-3"
-          onPointerDownCapture={() => stopTour("controls")}
-          onKeyDownCapture={() => stopTour("controls")}
-        >
-          <div className="inline-flex gap-1 rounded-full border p-1">
-            {TABS.map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setMode(tab.id)}
-                className={
-                  "rounded-full px-3 py-1.5 text-xs font-medium transition-colors " +
-                  (mode === tab.id
-                    ? "bg-secondary text-foreground"
-                    : "text-muted-foreground hover:text-foreground")
-                }
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
-
-          {mode === "active" && (
-            <>
-              <div className="h-6 w-px bg-border" />
-              <div className="flex flex-wrap items-center gap-2">
-                {PAIN_VARIANTS.map((v) => (
-                  <button
-                    key={v.id}
-                    type="button"
-                    onClick={() => setPainVariant(v.id)}
-                    title={v.hint}
-                    className={
-                      "rounded-full border px-3 py-1.5 text-xs font-medium transition-colors " +
-                      (painVariant === v.id
-                        ? "border-transparent bg-secondary text-foreground"
-                        : "text-muted-foreground hover:text-foreground")
-                    }
-                  >
-                    {v.label}
-                  </button>
-                ))}
-              </div>
-            </>
-          )}
-        </div>
-
+        <div className="mb-4 md:hidden">{labTabs}</div>
         <div className="grid gap-6 md:grid-cols-[1fr_260px]">
           <div
             // Border removed and radius matched to Vagalume's actual card
@@ -236,13 +253,14 @@ function Index() {
             // pasted on a flat card.
             onPointerDown={onCanvasGesture}
             onPointerMove={onCanvasGesture}
-            className="relative aspect-square w-full overflow-hidden"
+            className="relative aspect-square w-full overflow-hidden md:aspect-auto md:h-[clamp(440px,calc(100svh-200px),740px)]"
             style={{
               background:
                 "radial-gradient(ellipse 75% 70% at 50% 38%, var(--canvas-surface) 0%, var(--canvas-surface-edge) 100%)",
               borderRadius: "1.5rem",
             }}
           >
+            <div className="absolute left-3 top-3 right-3 z-10 hidden md:block">{labTabs}</div>
             <Head3D
               selected={selected}
               onToggle={toggle}
@@ -252,7 +270,7 @@ function Index() {
             />
             {!canvasTouched && (
               <div
-                className="pointer-events-none absolute left-4 top-4 z-10 rounded-full border bg-background/80 px-3 py-1.5 text-[11px] text-muted-foreground backdrop-blur"
+                className="pointer-events-none absolute bottom-4 left-4 z-10 rounded-full border bg-background/80 px-3 py-1.5 text-[11px] text-muted-foreground backdrop-blur"
                 aria-live="polite"
               >
                 {touring && tourIndex >= 0
@@ -267,7 +285,7 @@ function Index() {
           </div>
 
           <aside
-            className="rounded-2xl border p-4"
+            className="rounded-2xl border p-4 md:max-h-[clamp(440px,calc(100svh-200px),740px)] md:overflow-y-auto"
             onPointerDownCapture={() => stopTour("controls")}
             onKeyDownCapture={() => stopTour("controls")}
           >
