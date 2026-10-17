@@ -305,13 +305,19 @@ function Index() {
                 <ArrowCounterClockwise size={16} />
               </button>
             </div>
-            <p className="mt-1 text-xs text-muted-foreground">
-              {selected.length === 0
-                ? "None yet. Tap the head."
-                : `${selected.length} of ${HEAD_REGION_IDS.length}`}
-            </p>
+            {/* Only the empty state needs a line; once regions are marked
+                they sit at the top of the list, so a count adds nothing. */}
+            {selected.length === 0 && (
+              <p className="mt-1 text-xs text-muted-foreground">None yet. Tap the head.</p>
+            )}
             <ul className="mt-3 space-y-1.5">
-              {HEAD_REGION_IDS.map((id) => {
+              {/* Marked regions first (in anatomical order), then the rest,
+                  so what's selected is always in view even when the list
+                  scrolls. */}
+              {[
+                ...HEAD_REGION_IDS.filter((id) => selected.includes(id)),
+                ...HEAD_REGION_IDS.filter((id) => !selected.includes(id)),
+              ].map((id) => {
                 const on = selected.includes(id);
                 return (
                   <li key={id}>
